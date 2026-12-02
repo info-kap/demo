@@ -1,0 +1,2 @@
+# Only one third-party package. Install from the company mirror and keep the version pinned.
+openpyxl==3.1.5

@@ -1,0 +1,4 @@
+queue:
+  fifosappwr: sapp-orders-fifoqueue
+sap:
+  host: sepci.internal.example.com

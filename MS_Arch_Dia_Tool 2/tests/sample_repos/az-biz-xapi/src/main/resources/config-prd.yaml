@@ -1,0 +1,4 @@
+leadsRequest:
+  host: "r-load-papi-*.cloudhub.io"
+ordersRequest:
+  host: "r-orders-papi-*.cloudhub.io"

@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Phase 1: read API repositories (Bitbucket) and write the journeys Excel.
+Usage:  python step1_make_excel.py [--input user_input/input.xlsx] [--env prod] [--yes] [--make-template]
+No AI runs here. Read-only access. Secrets never reach the Excel or the log."""
+import argparse
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from modules.anypoint_reader import AnypointReader                      # noqa: E402
+from modules.chain_builder import ChainBuilder, assign_layers            # noqa: E402
+from modules.code_parser import norm_path                                # noqa: E402
+from modules.config_loader import (ConfigError, check_python, find_placeholders,   # noqa: E402
+                                   load_config, load_credentials)
+from modules.excel_writer import read_input, write_input_template, write_workbook  # noqa: E402
+from modules.http_client import HttpClient                               # noqa: E402
+from modules.registry import Registry                                    # noqa: E402
+from modules.repo_reader import make_reader                              # noqa: E402
+from modules.util import now_stamp, setup_logging                        # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def title(tok):
+    return re.sub(r"[-_]+", " ", tok).strip().title()
+
+
+def code_candidates(pr, fn, ign=()):
+    if fn.kind == "scheduler":
+        return ["Scheduler"]
+    out = []
+    for f in pr.closure(fn.flow):
+        if any(p.search(f.name) for p in ign):      # logging helper flows say nothing about the source
+            continue
+        m = re.match(r"(?i)impl[-_](.+)", Path(f.file).stem)
+        if m and title(m.group(1)) not in out:
+            out.append(title(m.group(1)))
+    return out
+
+
+def resolve_sources(pr, fn, apps, analytics, reg, ign=()):
+    cands = code_candidates(pr, fn, ign) or ["Unknown Source"]
+    flow_tokens = {t for f in pr.closure(fn.flow) for t in re.split(r"[-_]", f.name.lower()) if len(t) >= 4}
+    out = []
+    for cand in cands:
+        cl = re.sub(r"[\s\-_]", "", cand.lower())
+        matched = []
+        for app in apps:
+            an = re.sub(r"[\s\-_]", "", app.lower())
+            ms, mb = reg.mapped_app(app)
+            if (cl in an and cl != "unknownsource") or (ms and re.sub(r"[\s\-_]", "", reg.canonical_system(ms).lower()) == cl) \
+                    or any(t in an for t in flow_tokens):
+                matched.append((app, ms, mb))
+        names = {m[0] for m in matched}
+        mon = any(r["app"] in names and norm_path(r["path"]) == norm_path(fn.path) for r in analytics)
+        source = next((m[1] for m in matched if m[1]), cand)
+        business = next((m[2] for m in matched if m[2]), "") or "Unknown Business"
+        score = (cand != "Unknown Source") + bool(matched) + mon
+        out.append({"source": reg.canonical_system(source), "business": business,
+                    "client": "; ".join(sorted(names)) or "Unknown", "cand": cand,
+                    "confidence": {3: "HIGH", 2: "MEDIUM", 1: "LOW"}.get(score, "NONE"),
+                    "ev_contract": bool(matched), "ev_monitor": mon})
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Phase 1: repositories -> journeys Excel")
+    ap.add_argument("--input")
+    ap.add_argument("--config")
+    ap.add_argument("--env")
+    ap.add_argument("--yes", action="store_true", help="never ask questions on the console")
+    ap.add_argument("--make-template", action="store_true", help="create user_input/input.xlsx and stop")
+    args = ap.parse_args()
+    try:
+        check_python()
+        cfg = load_config(ROOT, args.config)
+    except ConfigError as e:
+        print("ERROR:", e)
+        return 2
+    log, logpath = setup_logging(cfg.path("log_folder", "log"), cfg.get("logging.level", "INFO"))
+    inp = Path(args.input) if args.input else ROOT / "user_input" / "input.xlsx"
+    if args.make_template:
+        write_input_template(inp)
+        log.info("Template written: %s", inp)
+        return 0
+    started = time.time()
+    try:
+        src_mode = str(cfg.get("anypoint.consumer_source", "both")).lower()
+        need = [p for p in find_placeholders(cfg.data) if not (src_mode == "none" and p.startswith("anypoint."))]
+        if need:
+            raise ConfigError("These settings still read <<FILL_ME>>: " + ", ".join(need))
+        if not inp.is_file():
+            raise ConfigError("Input Excel not found: %s (run with --make-template)" % inp)
+        creds = load_credentials(cfg, log)
+        http = HttpClient(cfg.data["connection"], creds, log)
+        reader = make_reader(cfg, http, creds, log)
+        reg = Registry(ROOT / "property", bool(cfg.get("auto_register_connectors", True)), log)
+        anyp = None
+        if src_mode != "none":
+            a = AnypointReader(cfg, http, creds, log)
+            if a.available():
+                anyp = a
+            else:
+                log.warning("Anypoint credentials are missing: consumers will show 'Unknown'.")
+        rows_in = [r for r in read_input(inp) if r["run"]]
+        if not rows_in:
+            raise ConfigError("No row in the input Excel has Run = TRUE.")
+    except (ConfigError, ValueError, OSError) as e:
+        log.error("%s", e)
+        return 2
+
+    builders, data = {}, {"rows": [], "details": [], "apps": [], "batch": [], "unknown": [],
+                          "autosel": [], "summary": []}
+    results, counters, summ_cache = [], {}, {}
+    wait_cfg = cfg.get("confirm_next_api", True) and not args.yes
+    ign = [re.compile(x, re.I) for x in (cfg.get("ignore_call_patterns", ["logger"]) or [])]
+    disabled_skipped = 0
+
+    for r in rows_in:
+        env = r["env"] or args.env or str(cfg.get("environments.default", "prod"))
+        try:
+            b = builders.get(env) or builders.setdefault(env, ChainBuilder(cfg, reader, reg, log, env, bool(wait_cfg)))
+            slug = r["override"] or r["api"]
+            if slug not in b.slugs:
+                near = [s for s in b.slugs if r["api"].lower() in s.lower()][:5]
+                raise RuntimeError("repository '%s' not found in project (similar: %s)" % (slug, near or "none"))
+            if r["override"]:
+                b.autosel.append({"from_api": "(input)", "call": "first API", "host": r["api"], "chosen": slug,
+                                  "reason": "Repo Override column", "how": "override"})
+            b.branches[slug] = r["branch"] or b.default_branch
+            pr = b.get(slug)
+            if pr is None:
+                raise RuntimeError(b.failed.get(slug, "repository could not be read"))
+            apps, note = [], "Anypoint not used"
+            analytics = []
+            if anyp and src_mode in ("contracts", "both"):
+                apps, note = anyp.consumers(slug, env, pr.autodiscovery_ids)
+            if anyp and src_mode in ("analytics", "both"):
+                analytics, n2 = anyp.analytics(slug, env, cfg.get("anypoint.lookback_days", 30))
+                note = (note + " | " + n2).strip(" |")
+            if not pr.functions:
+                raise RuntimeError("no endpoint, scheduler or subscriber found in %s" % slug)
+
+            def summary_for(api):
+                if api in summ_cache:
+                    return summ_cache[api]
+                p2 = b.parsed.get(api)
+                if p2 is None or not cfg.get("compute_function_summary", True):
+                    txt = ("n/a", "")
+                else:
+                    st = [b.function_status(api, f) for f in p2.functions]
+                    lines = []
+                    for f in p2.functions:
+                        cs = sorted({c.label for c in p2.calls_in(f)[0] if c.status == "ACTIVE"})
+                        lines.append("\u2022 %s \u2192 %s" % (f.pattern, ", ".join(cs[:3]) or "no outbound call"))
+                    mx = int(cfg.get("core_functionality_max_lines", 5))
+                    more = "\n\u2022 +%d more (see Functionality Details)" % (len(lines) - mx) if len(lines) > mx else ""
+                    txt = ("LIVE %d / NOT LIVE %d / DISABLED %d of %d%s" % (
+                        st.count("LIVE"), st.count("ACTIVE_NOT_LIVE"), st.count("DISABLED"), len(st),
+                        (" + %d batch job(s)" % len(p2.batch_jobs)) if p2.batch_jobs else ""),
+                        "\n".join(lines[:mx]) + more)
+                summ_cache[api] = txt
+                return txt
+
+            made = 0
+            for fn in pr.functions:
+                paths = b.walk(slug, fn)
+                srcs = resolve_sources(pr, fn, apps, analytics, reg, ign)
+                for p in paths:
+                    if p.status == "DISABLED":          # commented-out code is listed on 'Functionality Details' only
+                        disabled_skipped += 1
+                        continue
+                    for s in srcs:
+                        counters[slug] = counters.get(slug, 0) + 1
+                        made += 1
+                        apis = [n.api for n in p.nodes]
+                        layers, overflow = assign_layers(apis)
+                        row = {"jid": "%s-%02d" % (slug, counters[slug]), "func": fn.pattern,
+                               "business": s["business"], "source": s["source"], "conn_src": fn.conn_label,
+                               "client": s["client"], "confidence": s["confidence"], "env": env,
+                               "repos": "; ".join("%s@%s" % (a, b.parsed[a].branch) for a in apis if a in b.parsed),
+                               "status": "", "animate": "FALSE", "focus": "FALSE"}
+                        for i, n in enumerate(p.nodes):
+                            L = layers.get(i)
+                            if not L:
+                                continue
+                            row["api%d" % L] = n.api
+                            row["sum%d" % L], row["core%d" % L] = summary_for(n.api)
+                            if i >= 1 and L == 2:
+                                row["conn12"] = n.conn_in
+                            elif i >= 1 and L == 3:
+                                row["conn23"] = n.conn_in
+                            if n.notifs and not row.get("notif"):
+                                row["notif"], row["notif_from"] = " / ".join(n.notifs), "API %d" % L
+                        if p.leaf:
+                            row["dest"], row["conn_dest"] = p.leaf["system"], p.leaf["conn"]
+                        fl = list(p.flags)
+                        if overflow:
+                            fl.append("chain longer than 3 APIs; not shown: " + ", ".join(overflow))
+                        if s["confidence"] in ("LOW", "NONE"):
+                            fl.append("source '%s' is a guess from code names (%s)" % (s["cand"], s["confidence"]))
+                        if note and "Unknown" in s["client"]:
+                            fl.append(note)
+                        row["flags"] = "\n".join(dict.fromkeys(fl))
+                        row["flags"] = ("[%s] " % p.status + row["flags"]).strip()
+                        data["rows"].append(row)
+            for app in apps:
+                hit = [s for fn in pr.functions for s in resolve_sources(pr, fn, [app], analytics, reg, ign)
+                       if s["ev_contract"]]
+                data["apps"].append([slug, app, "yes", "yes" if any(x["app"] == app for x in analytics) else "no",
+                                     ", ".join(sorted({h["cand"] for h in hit})) or "none",
+                                     hit[0]["source"] if hit else "Unknown", hit[0]["business"] if hit else "Unknown Business",
+                                     hit[0]["confidence"] if hit else "NONE"])
+            results.append((r["row"], slug, "OK" if made else "NO JOURNEY", "%d journey row(s). %s" % (made, note)))
+        except Exception as e:                         # one bad row never stops the others
+            log.error("Input row %s failed: %s", r["row"], e)
+            results.append((r["row"], r["api"], "FAILED", str(e)))
+
+    for b in builders.values():
+        data["autosel"] += [[x["from_api"], x["call"], x["host"], x["chosen"], x["reason"], x["how"]] for x in b.autosel]
+        for api, pr in b.parsed.items():
+            for fn in pr.functions:
+                calls = pr.calls_in(fn)[0]
+                data["details"].append([api, fn.pattern, fn.flow or "UNRESOLVED", b.function_status(api, fn),
+                                        "%s \u2192 %s" % (fn.pattern, ", ".join(sorted({c.label for c in calls})) or "no outbound call"),
+                                        "\n".join(sorted({"%s [%s]" % (c.label, c.status) for c in calls})),
+                                        pr.flows[fn.flow].file if fn.flow in pr.flows else ""])
+            for f in pr.flows.values():
+                if f.cls in ("ACTIVE_UNREACHABLE", "COMMENTED_OUT"):
+                    data["details"].append([api, "(flow)", f.name, f.cls, "", "", f.file])
+            for j in pr.batch_jobs:
+                data["batch"].append([api, j["job"], j["file"], "\n".join(j["steps"]), ", ".join(j["triggers"]),
+                                      ", ".join(j["schedules"]), ", ".join(sorted({b.leaf_system(c) for c in j["calls"]})),
+                                      "" if j["schedules"] else "no schedule in code; may be configured in Anypoint"])
+            for u in pr.unknown:
+                data["unknown"].append([api, u["prefix"], u["element"], u["file"], u["flow"], u["snippet"],
+                                        "Add to property/connectors_verified.txt (or ask for help) and run again"])
+        for api, why in b.failed.items():
+            data["details"].append([api, "(repository)", "", "NOT ANALYSED", why, "", ""])
+    s = data["summary"]
+    s += [["Run finished (seconds)", "%.0f" % (time.time() - started)], ["Log file", str(logpath)],
+          ["Provider / project", "%s / %s" % (cfg.get("repository_provider"), cfg.get("bitbucket.project_key"))],
+          ["Journey rows written", str(len(data["rows"]))],
+          ["Commented-out paths not written as journeys", str(disabled_skipped)]]
+    s += [["Input row %s (%s)" % (a, b_), "%s - %s" % (c, d)] for a, b_, c, d in results]
+    for env, b in builders.items():
+        s.append(["Repositories analysed (%s)" % env, ", ".join(sorted(b.parsed)) or "none"])
+        for api, pr in b.parsed.items():
+            for w in pr.warnings[:10]:
+                s.append(["Warning %s" % api, w])
+            if pr.registered_pending:
+                s.append(["Connector prefixes added as 'pending'", ", ".join(pr.registered_pending)])
+    if anyp and anyp.problems:
+        s += [["Anypoint problem", p] for p in anyp.problems[:10]]
+    out = ROOT / "output" / "excel"
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / ("Mule_Journeys-%s.xlsx" % now_stamp())
+    write_workbook(str(path), data, cfg)
+    ok = sum(1 for x in results if x[2] == "OK")
+    log.info("Excel written: %s  (%d journey rows; %d of %d input rows OK)", path, len(data["rows"]), ok, len(results))
+    return 0 if ok == len(results) else (1 if ok else 3)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,26 @@
+# Connector list 2: prefixes known from MuleSoft for Mule 4.   STARTER LIST - NOT COMPLETE, not synced live.
+# Format: prefix | display name
+# A connector found in code that is here but not in list 1 is added to list 1 as 'pending'.
+http | HTTP
+sockets | Sockets
+file | File
+ftp | FTP
+sftp | SFTP
+email | Email
+db | Database
+jms | JMS
+vm | VM
+amqp | AMQP
+kafka | Kafka
+anypoint-mq | Anypoint MQ
+salesforce | Salesforce
+sap | SAP
+ws | Web Service Consumer
+workday | Workday
+servicenow | ServiceNow
+netsuite | NetSuite
+azure-service-bus | Azure Service Bus
+s3 | Amazon S3
+sqs | Amazon SQS
+sns | Amazon SNS
+mongodb | MongoDB

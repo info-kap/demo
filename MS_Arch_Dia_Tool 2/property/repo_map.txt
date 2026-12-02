@@ -1,0 +1,2 @@
+# Learned host-name -> repository answers (filled by the script after you confirm a choice).
+# Format: host label | repository name

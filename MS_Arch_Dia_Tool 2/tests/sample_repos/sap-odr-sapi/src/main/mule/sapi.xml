@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns:apikit="http://www.mulesoft.org/schema/mule/mule-apikit" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:anypoint-mq="http://www.mulesoft.org/schema/mule/anypoint-mq" xmlns:sap="http://www.mulesoft.org/schema/mule/sap" xmlns:batch="http://www.mulesoft.org/schema/mule/batch" xmlns:foo="http://example.com/foo">
+<flow name="sappwr-orders-sapi-flow"><anypoint-mq:subscriber config-ref="mq" destination="${queue.fifosappwr}"/><flow-ref name="impl-order-rfc-flow"/></flow>
+<sub-flow name="impl-order-rfc-flow"><sap:sync-rfc config-ref="SAP_Outbound" key="Z_RFC_SD_SALESDOCUMENT_CREATE"/></sub-flow>
+<flow name="sappwr-weekly-sync"><scheduler><scheduling-strategy><cron expression="0 0 6 * * ?"/></scheduling-strategy></scheduler><flow-ref name="sharepoint-batch"/></flow>
+<batch:job jobName="sharepoint-batch"><batch:process-records><batch:step name="load"><http:request config-ref="sp" method="POST" path="/sites/x/drive/items" doc:name="r"/></batch:step></batch:process-records></batch:job>
+</mule>

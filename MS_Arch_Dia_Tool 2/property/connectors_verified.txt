@@ -1,0 +1,22 @@
+# Connector list 1 (VERIFIED / PENDING).  Format:  element | kind | system | id_attrs | status
+#   kind   : outbound | source | flowref | ignore
+#   status : verified = checked by a human;  pending = auto-added, please review
+# Lines with 'prefix:*' cover every operation of that prefix.
+# Starter entries come from the connection types in your own sheets; confirm them during testing.
+http:request       | outbound | HTTP        | method,path,url       | verified
+http:listener      | source   | HTTP        | path                  | verified
+scheduler          | source   | SCHEDULER   |                       | verified
+anypoint-mq:publish    | outbound | MQ      | destination           | verified
+anypoint-mq:subscriber | source   | MQ      | destination           | verified
+ws:consume         | outbound | SOAP        | operation             | verified
+email:send         | outbound | EMAIL       |                       | verified
+flow-ref           | flowref  | CORE        | name                  | verified
+batch:execute      | flowref  | BATCH       | jobName               | verified
+# Prefixes below are expected from your sheets, but their operation names are NOT confirmed.
+sap:*              | outbound | SAP         | key,function,functionName,idocType | pending
+salesforce:*       | outbound | SALESFORCE  |                       | pending
+db:*               | outbound | DB          |                       | pending
+sftp:*             | outbound | SFTP        | path                  | pending
+ftp:*              | outbound | FTP         | path                  | pending
+jms:*              | outbound | MQ          | destination           | pending
+vm:*               | outbound | MQ          | queueName             | pending

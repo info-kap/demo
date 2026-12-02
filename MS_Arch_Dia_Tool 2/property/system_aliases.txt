@@ -1,0 +1,6 @@
+# One real system, many spellings.  Format: canonical name | alias, alias, ...
+# Taken from your release note; edit freely.
+SAP | SAP, SAP PWR, SAP E P, SAP power, SAP(P)
+QAD | QAD, QAD ERP
+Azure Databricks | Azure DB, Azure Databricks
+Oracle CPQ | Oracle CPQ, Oracle -CPQ, Oracle-CPQ

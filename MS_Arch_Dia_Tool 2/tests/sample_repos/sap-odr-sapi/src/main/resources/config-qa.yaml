@@ -1,0 +1,2 @@
+queue:
+  fifosapp: int-sapp-orders-fifoqueue

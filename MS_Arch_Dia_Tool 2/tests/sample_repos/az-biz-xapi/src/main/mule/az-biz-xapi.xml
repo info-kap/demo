@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns:apikit="http://www.mulesoft.org/schema/mule/mule-apikit" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:anypoint-mq="http://www.mulesoft.org/schema/mule/anypoint-mq" xmlns:sap="http://www.mulesoft.org/schema/mule/sap" xmlns:batch="http://www.mulesoft.org/schema/mule/batch" xmlns:foo="http://example.com/foo">
+<flow name="az-biz-xapi-main"><http:listener config-ref="L" path="/api/*"/><apikit:router config-ref="cfg"/></flow>
+<flow name="post:\2.0\opportunity:application\json:cfg"><flow-ref name="impl-alta-opportunity-subflow"/></flow>
+<flow name="post:\orders:application\json:cfg"><flow-ref name="impl-powerplus-order-subflow"/></flow>
+<flow name="post:\koid:application\json:cfg"><flow-ref name="impl-koid-subflow"/></flow>
+</mule>

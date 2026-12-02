@@ -1,0 +1,6 @@
+# If a call goes to an address that is NOT one of our APIs, which system is it?
+# Format: part of host name | System name   (first match wins)
+sepcitest.internal | SAP
+seqcitest.internal | SAP
+sharepoint | SharePoint
+graph.microsoft | SharePoint

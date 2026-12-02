@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns:apikit="http://www.mulesoft.org/schema/mule/mule-apikit" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:anypoint-mq="http://www.mulesoft.org/schema/mule/anypoint-mq" xmlns:sap="http://www.mulesoft.org/schema/mule/sap" xmlns:batch="http://www.mulesoft.org/schema/mule/batch" xmlns:foo="http://example.com/foo">
+<sub-flow name="impl-powerplus-order-subflow"><http:request config-ref="orders" method="POST" path="/orders" doc:name="r"/>
+<!-- <http:request config-ref="orders" method="GET" path="/old-orders"/> -->
+<error-handler><on-error-continue><flow-ref name="impl-queue-logger-subflow"/></on-error-continue></error-handler></sub-flow>
+<!-- <sub-flow name="impl-old-subflow"><http:request config-ref="orders" method="POST" path="/legacy"/></sub-flow> -->
+</mule>

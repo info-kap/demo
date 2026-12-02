@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns:apikit="http://www.mulesoft.org/schema/mule/mule-apikit" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:anypoint-mq="http://www.mulesoft.org/schema/mule/anypoint-mq" xmlns:sap="http://www.mulesoft.org/schema/mule/sap" xmlns:batch="http://www.mulesoft.org/schema/mule/batch" xmlns:foo="http://example.com/foo">
+<http:listener-config name="L" basePath="/api"><http:listener-connection host="0.0.0.0" port="${https.private.port}"/></http:listener-config>
+<http:request-config name="leads"><http:request-connection host="${leadsRequest.host}" port="443" protocol="HTTPS"/></http:request-config>
+<http:request-config name="orders" basePath="${ordersRequest.basePath}"><http:request-connection host="${ordersRequest.host}" port="443" protocol="HTTPS"/></http:request-config>
+</mule>

@@ -1,0 +1,14 @@
+# XML prefixes that are NOT outbound connectors (never reported as unknown).
+ee
+apikit
+validation
+custom-metrics
+dw
+doc
+tls
+mule
+os
+secure-properties
+api-gateway
+compression
+batch

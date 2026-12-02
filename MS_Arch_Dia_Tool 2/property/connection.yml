@@ -1,0 +1,13 @@
+# Network settings. No secrets here (proxy login goes in credentials.yml).
+mode: auto                  # [OPTIONAL] direct | proxy | auto  (auto = try direct first, then proxy if direct fails)
+proxy_url: ""               # [OPTIONAL] only for proxy/auto, e.g. http://proxy.company.local:8080
+timeout_seconds: 30
+retries: 3
+max_response_mb: 5
+ca_bundle:                  # [OPTIONAL] path to your company CA bundle if a proxy re-signs HTTPS. Certificate checking is NEVER switched off.
+allowed_hosts:              # [ADVANCED] the script talks ONLY to these hosts
+  - api.bitbucket.org
+  - bitbucket.org
+  - anypoint.mulesoft.com
+  - eu1.anypoint.mulesoft.com
+  - platform.mulesoft.com

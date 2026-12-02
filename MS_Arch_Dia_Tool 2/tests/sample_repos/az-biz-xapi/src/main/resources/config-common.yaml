@@ -1,0 +1,7 @@
+https:
+  private:
+    port: 8082
+ordersRequest:
+  basePath: /api
+queue:
+  nowhere: q-unmatched

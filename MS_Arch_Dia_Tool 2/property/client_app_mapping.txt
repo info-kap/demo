@@ -1,0 +1,3 @@
+# Which client application belongs to which source system / business?
+# Format: part of the application name | Source Sys | Business/User
+# Example:  nx | Nx | Dl Network

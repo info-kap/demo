@@ -1,0 +1,65 @@
+# =====================================================================================
+#  MAIN CONFIG - Mule architecture tool, Phase 1 (code -> Excel)
+#  Markers:  [REQUIRED] you must fill this      [OPTIONAL] has a sensible default
+#            [ADVANCED] normally do not change   [PREMIUM FEATURE] needs a paid plan
+#  A value that still reads <<FILL_ME>> stops the script and tells you which one.
+#  Secrets (tokens, passwords) do NOT go here. They go in ../credentials.yml or environment variables.
+# =====================================================================================
+
+repository_provider: bitbucket      # [OPTIONAL] bitbucket | github (planned, not built) | local (folder of repos, for tests)
+default_branch: main                # [OPTIONAL] used when the input Excel has no branch
+
+bitbucket:
+  api_base: https://api.bitbucket.org/2.0     # [ADVANCED]
+  workspace: re_source                    # [REQUIRED] Bitbucket workspace
+  project_key: RV                            # [REQUIRED] project that holds all API repositories
+  # How the read-only token is used:
+  #   project_token  = ONE token for project RV           [PREMIUM FEATURE]  (default)
+  #   repo_tokens    = one token per repository, listed in credentials.yml     (ALTERNATIVE if no Premium)
+  #   api_token      = read-only service-account API token + e-mail            (ALTERNATIVE if no Premium)
+  token_mode: project_token
+
+anypoint:
+  base_url: https://anypoint.mulesoft.com     # [REQUIRED] region. EU users: https://eu1.anypoint.mulesoft.com
+  token_path: /accounts/api/v2/oauth2/token   # [ADVANCED] verified for the US control plane
+  consumer_source: both                       # [OPTIONAL] contracts | analytics | both | none
+  lookback_days: 30                           # [OPTIONAL] days of analytics to read (30 to 90 depending on product)
+  # [ADVANCED] NOT VERIFIED - leave empty until confirmed in your Anypoint documentation. {org} {env} {api} {days} are filled in.
+  contracts_url_template:
+  analytics_url_template:
+
+environments:
+  default: prod                               # [OPTIONAL] prod | qa | dev
+  file_suffixes:                              # [ADVANCED] which config-*.yaml belongs to which environment
+    prod: [prd, prod]
+    qa: [qa, int]
+    dev: [dev]
+
+repo_matching:
+  host_strip_prefixes: [rendo-]              # [ADVANCED] removed from CloudHub host names before matching repo names
+
+confirm_next_api: true                        # [OPTIONAL] ask before using an automatically chosen next API
+confirm_wait_seconds: 60                      # [OPTIONAL] no answer in this time -> the script's own choice is used
+learn_repo_choices: true                      # [OPTIONAL] remember confirmed choices in property/repo_map.txt
+
+include_error_handler_calls: false            # [OPTIONAL] false = calls that only happen inside error handlers are not journeys
+ignore_call_patterns: [logger]                # [OPTIONAL] calls whose flow/queue/path match are left out of journeys
+mq_scan_project: false                        # [OPTIONAL] true = read every repo of the project to find queue consumers (slow)
+auto_register_connectors: true                # [OPTIONAL] new connector prefixes go to connectors_verified.txt as 'pending'
+compute_function_summary: true                # [OPTIONAL] count live / not live / disabled functions per API (reads more repos)
+core_functionality_max_lines: 5               # [OPTIONAL] bullets shown in the Excel cell; the rest is on 'Functionality Details'
+
+limits:                                       # [ADVANCED]
+  max_file_kb: 1500
+  max_files_per_repo: 250
+  max_repos_per_run: 40
+  max_chain_depth: 6
+
+excel:
+  tf_row: above                               # [OPTIONAL] above = T/F switch row above the headers | none
+
+local_repos_folder: tests/sample_repos        # [OPTIONAL] only used when repository_provider is local
+credentials_file: ../credentials.yml          # [ADVANCED] kept OUTSIDE this tool folder
+log_folder: log
+logging:
+  level: INFO
