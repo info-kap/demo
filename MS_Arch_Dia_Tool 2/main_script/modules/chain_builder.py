@@ -48,7 +48,7 @@ class ChainBuilder:
         self.autosel = []
         self.max_depth = int(cfg.get("limits.max_chain_depth", 6))
         self.max_repos = int(cfg.get("limits.max_repos_per_run", 40))
-        self.prefixes = list(cfg.get("repo_matching.host_strip_prefixes", ["rendo-"]) or [])
+        self.prefixes = list(cfg.get("repo_matching.host_strip_prefixes", ["rehlko-"]) or [])
         self.wait = int(cfg.get("confirm_wait_seconds", 60))
         self.ignore = [re.compile(p, re.I) for p in (cfg.get("ignore_call_patterns", ["logger"]) or [])]
         self.include_err = bool(cfg.get("include_error_handler_calls", False))
@@ -160,7 +160,7 @@ class ChainBuilder:
             for s in self.slugs:
                 self.get(s)
         elif not any(fn.kind == "mq" and fn.queue.lower() == q for pr in self.parsed.values() for fn in pr.functions):
-            # read only repositories whose name words all appear in the queue name (e.g. sapp-orders-sapi)
+            # read only repositories whose name words all appear in the queue name (e.g. sappwr-orders-sapi)
             for s in self.slugs:
                 words = [w for w in re.split(r"[-_]", s.lower()) if len(w) >= 4 and w not in ("xapi", "papi", "sapi")]
                 if s not in self.parsed and words and all(w in q for w in words):
