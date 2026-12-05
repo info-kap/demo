@@ -46,6 +46,33 @@ class BitbucketCloudReader(RepoReader):
         self.mode = str(bb.get("token_mode", "project_token"))
         self.http, self.creds, self.log = http, creds, log
         self._repos = None
+        self._refs = {}
+
+    def _ref(self, repo, branch):
+        """Branch names with a slash (release/1.7.x) do not work in the /src/ URL; use the commit hash instead."""
+        if re.fullmatch(r"[0-9a-f]{40}", branch or ""):
+            return branch
+        key = (repo, branch)
+        if key not in self._refs:
+            ref = branch
+            for safe in ("/", ""):
+                url = "%s/repositories/%s/%s/refs/branches/%s" % (
+                    self.base, self._q(self.ws), self._q(repo), urllib.parse.quote(branch, safe=safe))
+                try:
+                    h = (self.http.get_json(url, self._headers(repo)).get("target") or {}).get("hash")
+                except HttpError as e:
+                    if e.status in (401, 403):
+                        raise
+                    continue
+                if h:
+                    ref = h
+                    break
+            if ref == branch:
+                self.log.warning("Branch '%s' of %s could not be resolved to a commit; using the name as it is.", branch, repo)
+            else:
+                self.log.info("Branch '%s' of %s -> commit %s", branch, repo, ref[:8])
+            self._refs[key] = ref
+        return self._refs[key]
 
     def _headers(self, repo=None):
         c = self.creds
@@ -80,7 +107,7 @@ class BitbucketCloudReader(RepoReader):
 
     def list_tree(self, repo, branch, path=""):
         url = "%s/repositories/%s/%s/src/%s/%s" % (self.base, self._q(self.ws), self._q(repo),
-                                                    self._q(branch, ""), self._q(path))
+                                                    self._q(self._ref(repo, branch), ""), self._q(path))
         url = url.rstrip("/") + "/?pagelen=100"
         out = []
         try:
@@ -97,7 +124,7 @@ class BitbucketCloudReader(RepoReader):
 
     def read_text(self, repo, branch, path, max_bytes):
         url = "%s/repositories/%s/%s/src/%s/%s" % (self.base, self._q(self.ws), self._q(repo),
-                                                    self._q(branch, ""), self._q(path))
+                                                    self._q(self._ref(repo, branch), ""), self._q(path))
         try:
             text = self.http.get_text(url, self._headers(repo))
         except HttpError as e:
