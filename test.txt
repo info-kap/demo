@@ -1,1 +1,25 @@
-hell
+Edited chain_builder.py
+Ran compile check Python files
+Ran verify host_label CloudHub 2.0 suffix stripping
+
+I updated [chain_builder.py](file:///Users/gouravshivhare/Downloads/Code-AppCode-Script%20Folders/MuleSoft_Arch_Tool%202/main_script/modules/chain_builder.py#L32-L38) so `host_label()` strips CloudHub 2.0's 6-character deployment suffix (e.g. `-rzm0i8`) when it follows `-xapi`, `-papi`, or `-sapi`:
+
+```python
+    h = re.sub(r"(-(xapi|papi|sapi)(?:-v\d+)?)-[a-z0-9]{6}$", r"\1", h)
+```
+
+For example, `rehlko-sfdc2-accounts-sapi-rzm0i8.internal-74pgmt.usa-e1.cloudhub.io` now resolves cleanly to `sfdc2-accounts-sapi` for an exact repository match.
+
+### Verification
+- `python3 -m compileall -q main_script tests`: passed.
+- Verified `host_label()` against `sfdc2-accounts-sapi-rzm0i8`, `azure-sapi-rzm0i8`, `act-sapi-rzm0i8`, `-v1-abc123`, `sappwr-orders-sapi`, and `zohoapis.example.com` (all passed).
+- Note: `tests/selftest.py` could not run in this Mac environment because `openpyxl` is not installed here.
+
+---
+
+### Files to copy to your other systems (e.g. Windows)
+Copy these two files into `main_script\modules\` on your other machine(s):
+1. [main_script/modules/chain_builder.py](file:///Users/gouravshivhare/Downloads/Code-AppCode-Script%20Folders/MuleSoft_Arch_Tool%202/main_script/modules/chain_builder.py) *(just updated)*
+2. [main_script/modules/repo_reader.py](file:///Users/gouravshivhare/Downloads/Code-AppCode-Script%20Folders/MuleSoft_Arch_Tool%202/main_script/modules/repo_reader.py) *(if that machine doesn't already have the `_ref()` branch fix)*
+
+After copying, run `python tests/selftest.py` and then re-run `python main_script/step1_make_excel.py`. If `sfdc2-accounts-sapi` is still missing after that, check whether `leads-papi`'s **`main`** branch has `HTTP_Request_SFDC2-Accounts-SAPI-configuration` (since downstream APIs read `default_branch: main`).
