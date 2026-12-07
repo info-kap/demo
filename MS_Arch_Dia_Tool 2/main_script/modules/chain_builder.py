@@ -34,6 +34,7 @@ def host_label(host, prefixes=()):
     for p in prefixes:
         if p and h.startswith(p.lower()):
             h = h[len(p):]
+    h = re.sub(r"(-(xapi|papi|sapi)(?:-v\d+)?)-[a-z0-9]{6}$", r"\1", h)
     return re.sub(r"-v\d+$", "", h).strip("-")
 
 
