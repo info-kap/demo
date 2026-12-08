@@ -67,6 +67,12 @@ class ChainBuilder:
         br = branch or self.branches.get(slug) or self.default_branch
         try:
             snap = fetch_snapshot(self.reader, slug, br, self.cfg, self.log)
+            if not snap["files"] and not branch and slug not in self.branches:
+                alt = self.reader.fallback_branch(slug, br)
+                if alt:
+                    br = alt
+                    self.branches[slug] = br
+                    snap = fetch_snapshot(self.reader, slug, br, self.cfg, self.log)
             self.parsed[slug] = parse_repo(slug, br, self.env, snap, self.reg, self.cfg, self.log)
         except Exception as e:
             self.failed[slug] = str(e)
