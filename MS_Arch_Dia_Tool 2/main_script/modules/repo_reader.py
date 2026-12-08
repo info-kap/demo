@@ -23,6 +23,9 @@ class RepoReader:
     def read_text(self, repo, branch, path, max_bytes):
         raise NotImplementedError
 
+    def fallback_branch(self, repo, tried_branch):
+        return None
+
     def walk_files(self, repo, branch, start, exts, max_files):
         out, q = [], deque([start])
         while q and len(out) < max_files:
@@ -73,6 +76,29 @@ class BitbucketCloudReader(RepoReader):
                 self.log.info("Branch '%s' of %s -> commit %s", branch, repo, ref[:8])
             self._refs[key] = ref
         return self._refs[key]
+
+    def fallback_branch(self, repo, tried_branch):
+        """When default_branch has 0 files, pick the latest release/* branch (or develop/master/latest)."""
+        vals = []
+        for qs in ("?sort=-target.date&pagelen=25", "?pagelen=25"):
+            url = "%s/repositories/%s/%s/refs/branches%s" % (self.base, self._q(self.ws), self._q(repo), qs)
+            try:
+                vals = self.http.get_json(url, self._headers(repo)).get("values", [])
+                break
+            except HttpError as e:
+                if e.status in (401, 403):
+                    raise
+        cands = [(v.get("name", ""), (v.get("target") or {}).get("hash", ""))
+                 for v in vals if v.get("name") and v.get("name") != tried_branch]
+        if not cands:
+            return None
+        chosen, h = next(((n, h) for n, h in cands if n.startswith("release/")), None) or \
+            next(((n, h) for n, h in cands if n in ("develop", "master")), cands[0])
+        if h:
+            self._refs[(repo, chosen)] = h
+        self.log.info("Branch '%s' of %s had 0 files; falling back to '%s'%s",
+                      tried_branch, repo, chosen, (" -> commit " + h[:8]) if h else "")
+        return chosen
 
     def _headers(self, repo=None):
         c = self.creds
