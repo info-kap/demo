@@ -220,7 +220,7 @@ def main():
 
     for b in builders.values():
         data["autosel"] += [[x["from_api"], x["call"], x["host"], x["chosen"], x["reason"], x["how"]] for x in b.autosel]
-        for api, pr in b.parsed.items():
+        for api, pr in list(b.parsed.items()):
             for fn in pr.functions:
                 calls = pr.calls_in(fn)[0]
                 data["details"].append([api, fn.pattern, fn.flow or "UNRESOLVED", b.function_status(api, fn),
@@ -247,7 +247,7 @@ def main():
     s += [["Input row %s (%s)" % (a, b_), "%s - %s" % (c, d)] for a, b_, c, d in results]
     for env, b in builders.items():
         s.append(["Repositories analysed (%s)" % env, ", ".join(sorted(b.parsed)) or "none"])
-        for api, pr in b.parsed.items():
+        for api, pr in list(b.parsed.items()):
             for w in pr.warnings[:10]:
                 s.append(["Warning %s" % api, w])
             if pr.registered_pending:
