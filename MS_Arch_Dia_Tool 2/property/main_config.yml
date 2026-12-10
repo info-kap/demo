@@ -11,10 +11,10 @@ default_branch: main                # [OPTIONAL] used when the input Excel has n
 
 bitbucket:
   api_base: https://api.bitbucket.org/2.0     # [ADVANCED]
-  workspace: re_source                    # [REQUIRED] Bitbucket workspace
-  project_key: RV                            # [REQUIRED] project that holds all API repositories
+  workspace: rehlko_source                    # [REQUIRED] Bitbucket workspace
+  project_key: RMV                            # [REQUIRED] project that holds all API repositories
   # How the read-only token is used:
-  #   project_token  = ONE token for project RV           [PREMIUM FEATURE]  (default)
+  #   project_token  = ONE token for project RMV           [PREMIUM FEATURE]  (default)
   #   repo_tokens    = one token per repository, listed in credentials.yml     (ALTERNATIVE if no Premium)
   #   api_token      = read-only service-account API token + e-mail            (ALTERNATIVE if no Premium)
   token_mode: project_token
@@ -36,7 +36,7 @@ environments:
     dev: [dev]
 
 repo_matching:
-  host_strip_prefixes: [rendo-]              # [ADVANCED] removed from CloudHub host names before matching repo names
+  host_strip_prefixes: [rehlko-]              # [ADVANCED] removed from CloudHub host names before matching repo names
 
 confirm_next_api: true                        # [OPTIONAL] ask before using an automatically chosen next API
 confirm_wait_seconds: 60                      # [OPTIONAL] no answer in this time -> the script's own choice is used
@@ -63,3 +63,25 @@ credentials_file: ../credentials.yml          # [ADVANCED] kept OUTSIDE this too
 log_folder: log
 logging:
   level: INFO
+
+diagram:
+  sheet_name: Mule Journey - Main             # [ADVANCED]
+  mode: integrated                            # [OPTIONAL] integrated | independent | both
+  type: architecture                          # [OPTIONAL] architecture | process | both
+  scope_journey_ids: []                       # [OPTIONAL] empty = all eligible journeys
+  status_allowed: [Ready, Approved]           # [OPTIONAL]
+  include_blank_status: false                 # [OPTIONAL]
+  max_independent_files: 200                  # [ADVANCED]
+  max_nodes_per_diagram: 400                  # [ADVANCED]
+  label_max_chars_edge: 15                    # [OPTIONAL]
+  label_max_chars_box: 18                     # [OPTIONAL]
+  edge_gap_min: 12                            # [ADVANCED]
+  edge_gap_max: 15                            # [ADVANCED]
+  neutral_shared_edge_color: '#7F7F7F'        # [OPTIONAL]
+  dim_opacity: 20                             # [OPTIONAL]
+  tooltip_max_lines: 12                       # [ADVANCED]
+  process_max_functions_per_api: 5            # [OPTIONAL]
+  logo_folder: user_input/system_logo         # [OPTIONAL]
+  output_integrated: output/integrated        # [ADVANCED]
+  output_independent: output/independent      # [ADVANCED]
+  reports_folder: output/reports              # [ADVANCED]
