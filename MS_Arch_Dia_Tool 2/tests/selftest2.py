@@ -148,7 +148,7 @@ def run_tests():
     assert rc2 == 0
     diags2 = sorted((ROOT / "output" / "integrated").glob("MuleSoft-Architecture-Diagram-*.drawio"),
                     key=lambda p: p.stat().st_mtime)
-    assert len(diags2) >= 2 and diags2[-1] != diags[-2]
+    assert len(diags2) >= 2 and diags2[-1] != diags[-1]
 
     # Test 3, 4, 5: Skip lane (API2=NA), Business=F removes lane, Mule API 1=F forced with warning
     wb2_path = tmp_dir / "test_skip.xlsx"
