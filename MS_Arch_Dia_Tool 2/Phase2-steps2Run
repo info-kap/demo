@@ -1,0 +1,49 @@
+Run these commands from your `Tools\` folder (e.g. `C:\Users\...\MSArchDiagram\Tools>`):
+
+### 1. Run the offline acceptance tests first
+```bat
+python tests/selftest2.py
+```
+Expected output: `ALL 12 ACCEPTANCE TESTS PASSED`
+
+---
+
+### 2. Run Phase 2 on your Phase 1 Excel
+
+- **Option A (Recommended — using `Status`):**
+  Open your `output\excel\Mule_Journeys-*.xlsx`, set **`Status`** to `Ready` or `Approved` for the rows you want to draw, save, and run:
+  ```bat
+  python main_script/step2_make_diagram.py
+  ```
+
+- **Option B (Quick test without editing Excel):**
+  Draw rows even if `Status` is blank:
+  ```bat
+  python main_script/step2_make_diagram.py --include-blank-status
+  ```
+
+---
+
+### 3. Useful options
+- **Specify a particular Excel file:**
+  ```bat
+  python main_script/step2_make_diagram.py --input output/excel/Mule_Journeys-2026-12-10_19-35-00.xlsx --include-blank-status
+  ```
+- **Independent mode with Architecture + Process Diagram pages (for specific JourneyIDs):**
+  ```bat
+  python main_script/step2_make_diagram.py --mode independent --type both --scope azure-b2b-xapi-02,azure-b2b-xapi-03 --include-blank-status
+  ```
+- **Highlight (`--focus`) and animate (`--animate`) specific journeys:**
+  ```bat
+  python main_script/step2_make_diagram.py --animate azure-b2b-xapi-02 --focus azure-b2b-xapi-02 --include-blank-status
+  ```
+
+---
+
+### 4. Where to find the outputs
+- **Integrated diagram:** `output\integrated\MuleSoft-Architecture-Diagram-<DATE_TIME>.drawio`
+- **Independent diagrams:** `output\independent\<DATE_TIME>\<JourneyID>.drawio` (plus `_index.csv`)
+- **Skipped rows report:** `output\reports\skipped-rows-<DATE_TIME>.csv`
+- **Log:** `log\phase2-run-<DATE_TIME>.log`
+
+Open any `.drawio` file in **draw.io** (desktop app or app.diagrams.net) to view it.
