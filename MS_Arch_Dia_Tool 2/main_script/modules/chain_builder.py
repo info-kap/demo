@@ -282,6 +282,16 @@ class ChainBuilder:
             if hit:
                 slug, fn = hit
                 return self._join(node, c, self.walk(slug, fn, depth + 1, stack))
+            mapped = self.reg.mq_map.get((c.queue or "").lower())
+            if mapped and mapped != pr.name:
+                tgt = self.get(mapped)
+                if tgt is not None:
+                    fn = next((f for f in tgt.functions if f.kind == "mq" and f.queue.lower() == (c.queue or "").lower()), None)
+                    if fn:
+                        return self._join(node, c, self.walk(mapped, fn, depth + 1, stack))
+                    n2 = Node(mapped, "mq:" + c.queue, "subscribe: " + c.queue, c.label)
+                    return [Path([node, n2], None, "ACTIVE_NOT_LIVE",
+                                 ["mapped via mq_map.txt; subscriber for '%s' not found in %s" % (c.queue, mapped)])]
             p = self._leaf_path(node, c, ["no consumer of queue '%s' found among analysed repositories" % c.queue])
             p.status = "ACTIVE_NOT_LIVE"
             return [p]
