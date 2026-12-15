@@ -391,9 +391,10 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
                 default=max_bottom,
             )
             wy = low_bot + 40 + 22 * skip_count
-            x_off = 18 + (skip_count % 11) * 11
+            x_off_src = 20 + (skip_count % 9) * 12
+            x_off_dst = 30 + (skip_count % 9) * 14
             skip_count += 1
-            waypoints = [(sx + sw + x_off, wy), (dx - x_off, wy)]
+            waypoints = [(sx + sw + x_off_src, wy), (dx - x_off_dst, wy)]
 
         short_lbl = _trunc(ed.label, max_edge_chars) if ed.label else ""
         items.append(PageItem(
