@@ -48,6 +48,7 @@ class Registry:
         self.app_map = [(f[0].lower(), f[1] if len(f) > 1 else "", f[2] if len(f) > 2 else "")
                         for f in _lines(self.dir / "client_app_mapping.txt")]
         self.repo_map = {f[0].lower(): f[1] for f in _lines(self.dir / "repo_map.txt") if len(f) >= 2}
+        self.mq_map = {f[0].lower(): f[1] for f in _lines(self.dir / "mq_map.txt") if len(f) >= 2}
         self.registered_now = []
 
     # -- connectors ----------------------------------------------------------
