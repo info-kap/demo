@@ -56,7 +56,12 @@ def resolve_sources(pr, fn, apps, analytics, reg, ign=()):
         names = {m[0] for m in matched}
         mon = any(r["app"] in names and norm_path(r["path"]) == norm_path(fn.path) for r in analytics)
         source = next((m[1] for m in matched if m[1]), cand)
-        business = next((m[2] for m in matched if m[2]), "") or "Unknown Business"
+        business = next((m[2] for m in matched if m[2]), "")
+        if not business:
+            ms2, mb2 = reg.mapped_app("%s %s" % (source, fn.pattern))
+            if ms2 and source == "Unknown Source":
+                source = ms2
+            business = mb2 or "Unknown Business"
         score = (cand != "Unknown Source") + bool(matched) + mon
         out.append({"source": reg.canonical_system(source), "business": business,
                     "client": "; ".join(sorted(names)) or "Unknown", "cand": cand,
