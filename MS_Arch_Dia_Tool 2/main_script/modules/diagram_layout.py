@@ -6,7 +6,7 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-LANE_PITCH = 320
+LANE_PITCH = 380
 START_X = 40
 TITLE_Y = 10
 TITLE_H = 30
@@ -19,7 +19,7 @@ STD_H = 60
 API_W = 220
 API_H_SUM = 90
 API_H_PLAIN = 60
-MAX_NODE_H = 400
+MAX_NODE_H = 500
 NOTIF_OFFSET_Y = 120
 NOTIF_GAP_X = 40
 
@@ -219,6 +219,9 @@ def _port_y(idx, count, node_h, gap_min, gap_max):
 def _edge_style(ed, exit_x, exit_y, entry_x, entry_y, cfg):
     dim_op = int(cfg.get("diagram.dim_opacity", 20))
     sw = 3 if ed.focused else 1
+    is_mq = (ed.label or "").upper().startswith("MQ-")
+    lbl_bg = "#EDE7F6" if is_mq else "#FFFFFF"
+    lbl_fg = "#4A148C" if is_mq else ed.color
     parts = [
         "edgeStyle=orthogonalEdgeStyle",
         "rounded=1",
@@ -226,13 +229,15 @@ def _edge_style(ed, exit_x, exit_y, entry_x, entry_y, cfg):
         "strokeColor=" + ed.color,
         "strokeWidth=%d" % sw,
         "fontSize=10",
-        "labelBackgroundColor=#FFFFFF",
-        "fontColor=" + ed.color,
+        "labelBackgroundColor=" + lbl_bg,
+        "fontColor=" + lbl_fg,
         "exitX=%.3f" % exit_x,
         "exitY=%.3f" % exit_y,
         "entryX=%.3f" % entry_x,
         "entryY=%.3f" % entry_y,
     ]
+    if is_mq:
+        parts += ["labelBorderColor=#7B1FA2", "fontStyle=1", "spacing=3"]
     if ed.kind == "notif":
         parts.append("dashed=1")
     if ed.animated:
@@ -256,8 +261,8 @@ def _lane_title(lane):
 def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name="Architecture Diagram"):
     from .diagram_model import LANE_ORDER
     logos = _load_logos(cfg, root, log)
-    gap_min = int(cfg.get("diagram.edge_gap_min", 12))
-    gap_max = int(cfg.get("diagram.edge_gap_max", 15))
+    gap_min = max(18, int(cfg.get("diagram.edge_gap_min", 12)))
+    gap_max = max(20, int(cfg.get("diagram.edge_gap_max", 15)))
     max_edge_chars = int(cfg.get("diagram.label_max_chars_edge", 15))
 
     lane_idx = {ln: i for i, ln in enumerate(model.lanes)}
@@ -337,12 +342,17 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
     if api_lanes:
         ax1 = lane_x[api_lanes[0]]
         ax2 = lane_x[api_lanes[-1]] + API_W
-        api_banner_txt = "   |   ".join(_lane_title(ln) for ln in api_lanes)
         items.append(PageItem(
-            kind="heading", id="hdr_apis", label=html.escape(api_banner_txt), tooltip="",
-            style="rounded=0;html=1;fontStyle=1;fontSize=14;fillColor=#00A0DF;fontColor=#FFFFFF;strokeColor=#0077B6;align=center;verticalAlign=middle;",
+            kind="heading", id="hdr_apis", label="", tooltip="",
+            style="rounded=0;html=1;fillColor=#00A0DF;strokeColor=#0077B6;",
             x=ax1, y=HEADING_Y, w=ax2 - ax1, h=HEADING_H,
         ))
+        for ln in api_lanes:
+            items.append(PageItem(
+                kind="heading", id="hdr_%s" % ln, label=html.escape(_lane_title(ln)), tooltip="",
+                style="text;html=1;fontStyle=1;fontSize=14;fontColor=#FFFFFF;fillColor=none;strokeColor=none;align=center;verticalAlign=middle;",
+                x=lane_x[ln], y=HEADING_Y, w=API_W, h=HEADING_H,
+            ))
 
     # Assign node IDs
     node_ids = {k: "n%d" % (i + 1) for i, k in enumerate(model.node_order)}
@@ -380,9 +390,10 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
                  for nd in lane_nodes[ln]),
                 default=max_bottom,
             )
-            wy = low_bot + 40 + 15 * skip_count
+            wy = low_bot + 40 + 22 * skip_count
+            x_off = 18 + (skip_count % 11) * 11
             skip_count += 1
-            waypoints = [(sx + sw + 30, wy), (dx - 30, wy)]
+            waypoints = [(sx + sw + x_off, wy), (dx - x_off, wy)]
 
         short_lbl = _trunc(ed.label, max_edge_chars) if ed.label else ""
         items.append(PageItem(
