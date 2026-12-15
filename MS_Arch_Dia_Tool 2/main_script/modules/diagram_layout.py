@@ -301,9 +301,10 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
             max_bottom = max(max_bottom, y + h)
             y += h + NODE_GAP_Y
 
-    # Place notification nodes below everything
+    # Place notification nodes below everything (and below any skipped-lane tracks)
+    skip_total = sum(1 for ek in model.edge_order if model.edges[ek].skip_lanes)
     if notif_nodes:
-        ny = max_bottom + NOTIF_OFFSET_Y
+        ny = max_bottom + NOTIF_OFFSET_Y + skip_total * 22
         used_ranges = []
         for nd in notif_nodes:
             # Find caller lane x
@@ -366,7 +367,11 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
         in_sorted[k] = sorted(lst, key=lambda e: (coords[e.src_key][1], e.label))
 
     # Edges (Z-order before nodes)
-    skip_count = 0
+    skip_ordered = sorted(
+        [ek for ek in model.edge_order if model.edges[ek].skip_lanes],
+        key=lambda ek: (coords[model.edges[ek].dst_key][1], model.edges[ek].label),
+    )
+    skip_rank = {ek: idx for idx, ek in enumerate(skip_ordered)}
     for i, ekey in enumerate(model.edge_order):
         ed = model.edges[ekey]
         sx, sy, sw, sh, _ = coords[ed.src_key]
@@ -390,11 +395,12 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
                  for nd in lane_nodes[ln]),
                 default=max_bottom,
             )
-            wy = low_bot + 40 + 22 * skip_count
-            x_off_src = 20 + (skip_count % 9) * 12
-            x_off_dst = 30 + (skip_count % 9) * 14
-            skip_count += 1
-            waypoints = [(sx + sw + x_off_src, wy), (dx - x_off_dst, wy)]
+            rk = skip_rank[ekey]
+            wy = low_bot + 40 + 22 * rk
+            x_off_src = 20 + (rk % 9) * 12
+            x_off_dst = 28 + (rk % 9) * 13
+            entry_abs_y = int(round(dy + en_y * dh))
+            waypoints = [(sx + sw + x_off_src, wy), (dx - x_off_dst, wy), (dx - x_off_dst, entry_abs_y)]
 
         short_lbl = _trunc(ed.label, max_edge_chars) if ed.label else ""
         items.append(PageItem(
