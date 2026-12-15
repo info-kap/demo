@@ -1,0 +1,5 @@
+# Fallback mapping from Anypoint MQ queue/exchange name to target repository slug.
+# Used only when automatic MQ subscriber matching finds no consumer.
+# Format: queue_name | target_repo_slug
+sappwr-meslite-kpacevent-queue | sappwr-rfc-sapi
+sappwr-meslite-production-order-queue | sappwr-rfc-sapi
