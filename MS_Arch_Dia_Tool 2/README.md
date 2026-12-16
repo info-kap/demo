@@ -34,7 +34,9 @@ Secrets: environment/credentials file only, sent only in headers, redacted in lo
 ## Not built yet
 
 
-HOW FUNCTIONAL SUMMARY API3 DATA (EX: LIVE 7/NOT LIVE 1, DISABLED 0 ) CALCULATED:
+
+
+## HOW FUNCTIONAL SUMMARY API3 DATA (EX: LIVE 7/NOT LIVE 1, DISABLED 0 ) CALCULATED:
 
 In **Column W (`Function Summary API 3`)**, `LIVE 7 / NOT LIVE 1 / DISABLED 0 of 8` summarizes **all entry functions** (HTTP endpoints, APIkit flows, schedulers, MQ subscribers) inside that API (`Mule API 3` — e.g. `sfdc2-accounts-sapi` from your earlier screenshot).
 
