@@ -32,5 +32,28 @@ Secrets: environment/credentials file only, sent only in headers, redacted in lo
 - Exact Mule XML attribute names of the connectors beyond http / anypoint-mq were not tested on your real code.
 
 ## Not built yet
+
+
+HOW FUNCTIONAL SUMMARY API3 DATA (EX: LIVE 7/NOT LIVE 1, DISABLED 0 ) CALCULATED:
+
+In **Column W (`Function Summary API 3`)**, `LIVE 7 / NOT LIVE 1 / DISABLED 0 of 8` summarizes **all entry functions** (HTTP endpoints, APIkit flows, schedulers, MQ subscribers) inside that API (`Mule API 3` — e.g. `sfdc2-accounts-sapi` from your earlier screenshot).
+
+### How each count is calculated (`ChainBuilder.function_status` in [chain_builder.py](file:///Users/gouravshivhare/Downloads/Code-AppCode-Script%20Folders/MuleSoft_Arch_Tool%202/main_script/modules/chain_builder.py#L283-L289))
+
+- **Total (`of 8`):** Total entry functions found in that API's Mule XML.
+- **`LIVE` (`7`):** Entry functions where **at least 1** outbound path is active and reaches a fully resolved destination (no unresolved `${...}`, no dynamic `#[...]` URL/path, and any downstream API/MQ consumer is resolved).
+- **`NOT LIVE` (`1`):** Entry functions whose flow is active (not commented out), **but no path is `LIVE`**—for example:
+  - No outbound call in active code (e.g. APIkit's `any: /console/*`),
+  - Unresolved `${...}` or dynamic `#[...]` target, or
+  - Downstream endpoint or MQ consumer not found.
+- **`DISABLED` (`0`):** Entry functions where the flow is commented out in XML, or **all** of its outbound calls are commented out.
+
+---
+
+### Example (from your `sfdc2-accounts-sapi` screenshot)
+- `• subscribe: ... → SALESFORCE-create` → reaches Salesforce cleanly → counted as **`LIVE`**.
+- `• any: /console/* → no outbound call` → active flow with no outbound call → counted as **`NOT LIVE`** (that's the `1` in `NOT LIVE 1`).
+
+To see the exact status of all 8 functions individually, check the **`Functionality Details`** tab in your Phase 1 Excel—each function is listed there with `LIVE`, `ACTIVE_NOT_LIVE`, or `DISABLED`.
 Phase 2 (diagram script changes: T/F row, Animate, Focus, process diagram, scope, integrated/independent output), GitHub provider,
 support script (connector list update), extra diagram formats, desktop/mobile packaging.
