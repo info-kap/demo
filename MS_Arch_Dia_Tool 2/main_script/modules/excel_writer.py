@@ -107,6 +107,53 @@ def write_workbook(path, data, cfg):
         pass
 
 
+def read_existing_workbook(path):
+    """Read an existing Phase 1 workbook into the same dict structure used by write_workbook."""
+    wb = load_workbook(path, read_only=True, data_only=True)
+    out = {"rows": [], "details": [], "apps": [], "batch": [], "unknown": [], "autosel": []}
+    try:
+        if MAIN_SHEET in wb.sheetnames:
+            ws = wb[MAIN_SHEET]
+            all_rows = [list(r) for r in ws.iter_rows(values_only=True)]
+            hdr_map = {h: k for (h, _, _), k in zip(HEADERS, KEYS)}
+            hdr_idx, col_to_key = None, {}
+            for idx, raw in enumerate(all_rows[:5]):
+                m = {}
+                for c_idx, cell in enumerate(raw):
+                    s = str(cell or "").strip()
+                    if s in hdr_map:
+                        m[c_idx] = hdr_map[s]
+                if len(m) >= 10:
+                    hdr_idx, col_to_key = idx, m
+                    break
+            if hdr_idx is not None:
+                for raw in all_rows[hdr_idx + 1:]:
+                    if not any(c is not None and str(c).strip() != "" for c in raw):
+                        continue
+                    rec = {}
+                    for c_idx, k in col_to_key.items():
+                        v = raw[c_idx] if c_idx < len(raw) else ""
+                        rec[k] = "" if v is None else str(v)
+                    if rec.get("jid"):
+                        out["rows"].append(rec)
+        sheet_map = {
+            "Functionality Details": "details",
+            "Client Apps": "apps",
+            "Batch Jobs": "batch",
+            "Unknown Patterns": "unknown",
+            "Auto-Selection Log": "autosel",
+        }
+        for sname, key in sheet_map.items():
+            if sname in wb.sheetnames:
+                rows = [list(r) for r in wb[sname].iter_rows(values_only=True)]
+                for raw in rows[1:]:
+                    if any(c is not None and str(c).strip() != "" for c in raw):
+                        out[key].append(["" if c is None else str(c) for c in raw])
+    finally:
+        wb.close()
+    return out
+
+
 def write_input_template(path):
     wb = Workbook()
     ws = wb.active
