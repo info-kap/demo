@@ -46,6 +46,7 @@ COLUMNS = [
 
 _HEADER_ALIASES = {
     "notification connection from": "notif_from",
+    "mule notification api (if any)": "notif",
 }
 _NORM_TO_KEY = {norm(hdr): key for key, hdr, _, _, _ in COLUMNS}
 _NORM_TO_KEY.update(_HEADER_ALIASES)
