@@ -157,6 +157,13 @@ class ChainBuilder:
                 continue
             if norm_path(fn.path) in tries:
                 found.append(fn)
+        if not found:
+            stripped = re.sub(r"^/(?:api(?:/v\d+)?|v\d+)(?=/|$)", "", cp) or "/"
+            if stripped != cp:
+                for fn in target.functions:
+                    if fn.kind == "http" and (fn.method in ("ANY", call.method) or call.dynamic) \
+                            and norm_path(fn.path) == stripped:
+                        found.append(fn)
         return found
 
     def find_consumer(self, queue):
@@ -307,10 +314,16 @@ class ChainBuilder:
 
 
 def assign_layers(apis):
-    """Box stays in the column of its layer (xapi=1, papi=2, sapi=3); arrows may skip a column."""
+    """Box stays in the column of its layer (xapi/ea-=1, papi/pa-=2, sapi/sa-=3); arrows may skip a column."""
     def layer(n):
         n = n.lower()
-        return 1 if "xapi" in n else 2 if "papi" in n else 3 if "sapi" in n else 0
+        if "xapi" in n or n.startswith("ea-"):
+            return 1
+        if "papi" in n or n.startswith("pa-"):
+            return 2
+        if "sapi" in n or n.startswith("sa-"):
+            return 3
+        return 0
     k = len(apis)
     if k > 3:
         return {i: i + 1 for i in range(3)}, apis[3:]
