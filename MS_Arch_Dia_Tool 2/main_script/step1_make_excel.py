@@ -14,7 +14,7 @@ from modules.chain_builder import ChainBuilder, assign_layers            # noqa:
 from modules.code_parser import norm_path                                # noqa: E402
 from modules.config_loader import (ConfigError, check_python, find_placeholders,   # noqa: E402
                                    load_config, load_credentials)
-from modules.excel_writer import read_input, write_input_template, write_workbook  # noqa: E402
+from modules.excel_writer import read_existing_workbook, read_input, write_input_template, write_workbook  # noqa: E402
 from modules.http_client import HttpClient                               # noqa: E402
 from modules.registry import Registry                                    # noqa: E402
 from modules.repo_reader import make_reader                              # noqa: E402
@@ -77,6 +77,8 @@ def main():
     ap.add_argument("--env")
     ap.add_argument("--yes", action="store_true", help="never ask questions on the console")
     ap.add_argument("--make-template", action="store_true", help="create user_input/input.xlsx and stop")
+    ap.add_argument("--append", action=argparse.BooleanOptionalAction, default=None,
+                    help="merge with newest Excel (--append) or write fresh (--no-append), overriding main_config.yml")
     args = ap.parse_args()
     try:
         check_python()
@@ -261,6 +263,37 @@ def main():
         s += [["Anypoint problem", p] for p in anyp.problems[:10]]
     out = ROOT / "output" / "excel"
     out.mkdir(parents=True, exist_ok=True)
+    append_mode = bool(cfg.get("excel.append_to_last_excel", False)) if args.append is None else args.append
+    if append_mode:
+        prev_files = sorted(out.glob("Mule_Journeys-*.xlsx"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if prev_files:
+            try:
+                prev = read_existing_workbook(str(prev_files[0]))
+                ok_slugs = {slug for _, slug, st, _ in results if st == "OK"}
+                touched = ok_slugs | {api for b in builders.values() for api in b.parsed}
+                old_by_jid = {r.get("jid", ""): r for r in prev["rows"] if r.get("jid")}
+                for nr in data["rows"]:
+                    old = old_by_jid.get(nr.get("jid", ""))
+                    if old:
+                        if not nr.get("status") and old.get("status"):
+                            nr["status"] = old["status"]
+                        if nr.get("animate", "FALSE") == "FALSE" and old.get("animate") in ("TRUE", "T", "YES", "Y", "1"):
+                            nr["animate"] = old["animate"]
+                        if nr.get("focus", "FALSE") == "FALSE" and old.get("focus") in ("TRUE", "T", "YES", "Y", "1"):
+                            nr["focus"] = old["focus"]
+                kept_rows = [
+                    r for r in prev["rows"]
+                    if r.get("api1") not in ok_slugs
+                    and not any(r.get("jid", "").startswith(sl + "-") for sl in ok_slugs)
+                ]
+                data["rows"] = kept_rows + data["rows"]
+                for k in ("details", "apps", "batch", "unknown", "autosel"):
+                    kept = [row for row in prev[k] if row and row[0] not in touched]
+                    data[k] = kept + data[k]
+                log.info("Merged with %s: kept %d existing journey row(s), total %d.",
+                         prev_files[0].name, len(kept_rows), len(data["rows"]))
+            except Exception as e:
+                log.warning("Could not merge with previous Excel %s: %s", prev_files[0].name, e)
     path = out / ("Mule_Journeys-%s.xlsx" % now_stamp())
     write_workbook(str(path), data, cfg)
     ok = sum(1 for x in results if x[2] == "OK")
