@@ -57,6 +57,7 @@ limits:                                       # [ADVANCED]
 
 excel:
   tf_row: above                               # [OPTIONAL] above = T/F switch row above the headers | none
+  append_to_last_excel: false                 # [OPTIONAL] true = merge with newest output/excel/Mule_Journeys-*.xlsx
 
 local_repos_folder: tests/sample_repos        # [OPTIONAL] only used when repository_provider is local
 credentials_file: ../credentials.yml          # [ADVANCED] kept OUTSIDE this tool folder
