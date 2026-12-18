@@ -214,14 +214,19 @@ class ParsedRepo:
             eh_roots = list(self.default_error_handlers)
             if APIKIT_FLOW.match(func.flow or ""):
                 eh_roots += [f.name for f in self.flows.values() if f.apikit]
+            eh_roots += [f.name for f in self.flows.values() if f.kind == "error-handler"]
             for er in eh_roots:
                 for f in self.closure(er):
                     for cid in f.calls:
-                        if cid not in seen_ids:    
+                        if cid not in seen_ids:
                             c = self.calls[cid]
                             if c.notification:
                                 seen_ids.add(cid)
                                 notifs.append(c)
+        if not notifs:
+            for c in self.calls.values():
+                if c.notification and c.status == "ACTIVE" and any(k in c.file.lower() for k in ("error", "common")):
+                    notifs.append(c)
         return out, notifs
 
     def function_commented(self, func):
