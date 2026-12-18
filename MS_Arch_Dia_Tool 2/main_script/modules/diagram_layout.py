@@ -378,7 +378,13 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
         sx, sy, sw, sh, _ = coords[ed.src_key]
         dx, dy, dw, dh, _ = coords[ed.dst_key]
         if ed.kind == "notif":
-            ex_x, ex_y, en_x, en_y = 0.5, 1.0, 0.5, 0.0
+            n_out = [e for e in out_sorted[ed.src_key] if e.kind == "notif"]
+            n_in = [e for e in in_sorted[ed.dst_key] if e.kind == "notif"]
+            oi = n_out.index(ed) if ed in n_out else 0
+            ii = n_in.index(ed) if ed in n_in else 0
+            ex_x = max(0.1, min(0.9, 0.5 + (oi - (len(n_out) - 1) / 2.0) * 0.12))
+            en_x = max(0.1, min(0.9, 0.5 + (ii - (len(n_in) - 1) / 2.0) * 0.12))
+            ex_y, en_y = 1.0, 0.0
         else:
             o_idx = out_sorted[ed.src_key].index(ed)
             i_idx = in_sorted[ed.dst_key].index(ed)
