@@ -328,8 +328,13 @@ class _Parser:
             err = in_err or key in ERR_TAGS
             if key == "apikit:router":
                 flow.apikit = True
-            if key == "flow-ref" or key == "batch:execute":
+            if key in ("flow-ref", "batch:execute"):
                 nm = self.res(ch.get("name") or ch.get("jobName") or "")[0]
+                if nm:
+                    flow.flow_refs.append(nm)
+                continue
+            if key == "error-handler" and ch.get("ref"):
+                nm = self.res(ch.get("ref") or "")[0]
                 if nm:
                     flow.flow_refs.append(nm)
                 continue
@@ -370,12 +375,13 @@ class _Parser:
                 self.scan_comment(el.text or "", None, fname, False)
                 continue
             key, prefix, local = qkey(el.tag, nsmap)
-            if key not in ("flow", "sub-flow", "batch:job"):
+            if key not in ("flow", "sub-flow", "batch:job", "error-handler"):
                 continue
             nm = el.get("name") or el.get("jobName") or ""
             if not nm:
                 continue
-            f = Flow(nm, fname, kind=("batch-job" if key == "batch:job" else key))
+            kind = "batch-job" if key == "batch:job" else key
+            f = Flow(nm, fname, kind=kind)
             if key == "batch:job":
                 f.steps = [s.get("name", "") for s in el.iter() if qkey(s.tag, nsmap)[0] == "batch:step"]
             if nm in self.r.flows and not self.r.flows[nm].commented:
@@ -396,7 +402,7 @@ class _Parser:
                          "queue": self.res(a.get("destination", ""))[0],
                          "schedule": self.schedule_text(ch, nsmap) if l2 == "scheduler" else ""}
                     f.sources.append(s)
-            self.walk(el, f, nsmap, fname, False)
+            self.walk(el, f, nsmap, fname, key == "error-handler")
 
 
 def build_props(files, env, suffix_map):
