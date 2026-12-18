@@ -287,12 +287,13 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
         else:
             lane_nodes[nd.lane].append(nd)
 
+    show_sum_cfg = bool(cfg.get("diagram.show_function_summary", True))
     max_bottom = FIRST_NODE_Y + STD_H
     for ln in model.lanes:
         y = FIRST_NODE_Y
         for nd in lane_nodes[ln]:
             is_api = nd.lane in API_FILLS
-            show_sum = is_api and model.switches.get("sum" + nd.lane[-1], True) and bool(nd.summaries)
+            show_sum = is_api and show_sum_cfg and model.switches.get("sum" + nd.lane[-1], True) and bool(nd.summaries)
             w = API_W if is_api else STD_W
             base_h = (API_H_SUM if show_sum else API_H_PLAIN) if is_api else STD_H
             n_att = max(len(in_edges[nd.key]), len(out_edges[nd.key]))
