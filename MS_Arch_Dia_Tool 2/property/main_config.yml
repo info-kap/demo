@@ -25,7 +25,7 @@ anypoint:
   consumer_source: both                       # [OPTIONAL] contracts | analytics | both | none
   lookback_days: 30                           # [OPTIONAL] days of analytics to read (30 to 90 depending on product)
   # [ADVANCED] NOT VERIFIED - leave empty until confirmed in your Anypoint documentation. {org} {env} {api} {days} are filled in.
-  contracts_url_template:
+  contracts_url_template: /apimanager/api/v1/organizations/{org}/environments/{env}/apis/{api}/contracts
   analytics_url_template:
 
 environments:
@@ -80,6 +80,7 @@ diagram:
   neutral_shared_edge_color: '#7F7F7F'        # [OPTIONAL]
   dim_opacity: 20                             # [OPTIONAL]
   tooltip_max_lines: 12                       # [ADVANCED]
+  show_function_summary: true                 # [OPTIONAL] true = show LIVE | NOT LIVE | OFF inside API boxes
   process_max_functions_per_api: 5            # [OPTIONAL]
   logo_folder: user_input/system_logo         # [OPTIONAL]
   output_integrated: output/integrated        # [ADVANCED]
