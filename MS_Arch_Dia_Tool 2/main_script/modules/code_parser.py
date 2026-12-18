@@ -184,6 +184,7 @@ class ParsedRepo:
         self.listener_base = ""
         self.autodiscovery_ids = []
         self.registered_pending = []
+        self.default_error_handlers = []
         self._closure = {}
 
     # -- queries used by the chain builder ----------------------------------
@@ -203,10 +204,24 @@ class ParsedRepo:
 
     def calls_in(self, func):
         out, notifs = [], []
+        seen_ids = set()
         for f in self.closure(func.flow):
             for cid in f.calls:
                 c = self.calls[cid]
+                seen_ids.add(cid)
                 (notifs if c.notification else out).append(c)
+        if not notifs:
+            eh_roots = list(self.default_error_handlers)
+            if APIKIT_FLOW.match(func.flow or ""):
+                eh_roots += [f.name for f in self.flows.values() if f.apikit]
+            for er in eh_roots:
+                for f in self.closure(er):
+                    for cid in f.calls:
+                        if cid not in seen_ids:    
+                            c = self.calls[cid]
+                            if c.notification:
+                                seen_ids.add(cid)
+                                notifs.append(c)
         return out, notifs
 
     def function_commented(self, func):
@@ -230,7 +245,11 @@ class _Parser:
     def collect_globals(self, root, nsmap, fname):
         for el in root:
             key, prefix, local = qkey(el.tag, nsmap)
-            if not key or key in ("flow", "sub-flow", "batch:job") or "name" not in el.attrib:
+            if key == "configuration" and el.attrib.get("defaultErrorHandler-ref"):
+                ref = self.res(el.attrib["defaultErrorHandler-ref"])[0]
+                if ref and ref not in self.r.default_error_handlers:
+                    self.r.default_error_handlers.append(ref)
+            if not key or key in ("flow", "sub-flow", "batch:job", "error-handler") or "name" not in el.attrib:
                 continue
             merged = dict(attrs_of(el))
             for d in el.iter():
