@@ -158,12 +158,6 @@ class ChainBuilder:
             if norm_path(fn.path) in tries:
                 found.append(fn)
         if not found:
-            stripped = re.sub(r"^/(?:api(?:/v\d+)?|v\d+)(?=/|$)", "", cp) or "/"
-            if stripped != cp:
-                for fn in target.functions:
-                    if fn.kind == "http" and (fn.method in ("ANY", call.method) or call.dynamic) \
-                            and norm_path(fn.path) == stripped:
-                        found.append(fn)
             alts = {
                 re.sub(r"^/api(?=/|$)", "", cp) or "/",
                 re.sub(r"^/(?:api(?:/v\d+)?|v\d+)(?=/|$)", "", cp) or "/",
