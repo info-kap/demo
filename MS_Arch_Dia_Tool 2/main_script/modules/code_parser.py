@@ -225,8 +225,17 @@ class ParsedRepo:
                                 notifs.append(c)
         if not notifs:
             for c in self.calls.values():
-                if c.notification and c.status == "ACTIVE" and any(k in c.file.lower() for k in ("error", "common")):
+                if c.notification and c.status == "ACTIVE":
                     notifs.append(c)
+        if not notifs:
+            for gname, g in self.globals.items():
+                if g.get("key") == "http:request-config":
+                    host = str(g.get("resolved_host") or (g.get("attrs") or {}).get("host", ""))
+                    if re.search(r"(?i)notif", gname + " " + host):
+                        notifs.append(OutCall(
+                            "NOTIF_" + gname, "", g.get("file", ""), "http:request", "HTTP",
+                            host=host, config=gname, status="ACTIVE", in_error=True, notification=True,
+                        ))
         return out, notifs
 
     def function_commented(self, func):
@@ -261,7 +270,10 @@ class _Parser:
                 if d is not el and isinstance(d.tag, str):
                     for k, v in attrs_of(d).items():
                         merged.setdefault(k, v)
-            self.r.globals[el.attrib["name"]] = {"key": key, "attrs": merged, "file": fname}
+            self.r.globals[el.attrib["name"]] = {
+                "key": key, "attrs": merged, "file": fname,
+                "resolved_host": self.res(merged.get("host", ""))[0],
+            }
             if key == "http:listener-config" and not self.r.listener_base:
                 self.r.listener_base = self.res(merged.get("basePath", ""))[0]
             for k, v in merged.items():
