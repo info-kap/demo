@@ -331,7 +331,7 @@ class _Parser:
                 unres.append("sap operation")
         c.unresolved = [u for u in unres if u]
         c.notification = (ent["system"] == "EMAIL" or
-                          bool(re.search(r"(?i)notif", " ".join([cfgname, c.host, c.path, c.queue]))))
+                          bool(re.search(r"(?i)notif", " ".join([cfgname, c.host, c.queue]))))
         self.r.calls[c.id] = c
         return c
 
