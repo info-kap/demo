@@ -156,7 +156,7 @@ def _load_scope_ids(scope_arg, cfg, log):
     return ids or None
 
 
-def read_workbook(xlsx_path, cfg, log, env_arg=None, scope_arg=None, include_blank_status=False):
+def read_workbook(xlsx_path, cfg, log, env_arg=None, scope_arg=None, include_blank_status=False, allow_single_api=False):
     p = Path(xlsx_path)
     if p.suffix.lower() != ".xlsx":
         raise DiagramInputError("Input file must be .xlsx: %s" % p, exit_code=2)
@@ -269,9 +269,10 @@ def read_workbook(xlsx_path, cfg, log, env_arg=None, scope_arg=None, include_bla
         elif rec["status"].lower() not in allowed_statuses:
             skip(rec, "STATUS_NOT_ALLOWED", "Status '%s' is not in allowed list" % rec["status"])
             continue
+        min_apis = 1 if allow_single_api else 2
         api_count = sum(1 for k in ("api1", "api2", "api3") if rec[k] != "NA")
-        if api_count < 2:
-            skip(rec, "TOO_FEW_APIS", "Fewer than 2 of Mule API 1, 2, 3 are non-NA")
+        if api_count < min_apis:
+            skip(rec, "TOO_FEW_APIS", "Fewer than %d of Mule API 1, 2, 3 are non-NA" % min_apis)
             continue
         if scope_set is not None and rec["jid"].lower() not in scope_set:
             skip(rec, "NOT_IN_SCOPE", "JourneyID is not in --scope list")
