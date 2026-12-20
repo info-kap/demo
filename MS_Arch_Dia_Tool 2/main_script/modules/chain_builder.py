@@ -44,6 +44,7 @@ class ChainBuilder:
         self.interactive = interactive
         self.slugs = reader.list_repos()
         self.default_branch = str(cfg.get("default_branch", "main"))
+        self.prefer_release = bool(cfg.get("prefer_latest_release", False))
         self.branches = {}
         self.parsed, self.failed, self.memo, self.decisions = {}, {}, {}, {}
         self.autosel = []
@@ -66,6 +67,11 @@ class ChainBuilder:
             return None
         br = branch or self.branches.get(slug) or self.default_branch
         try:
+            if not branch and slug not in self.branches and self.prefer_release:
+                rel = self.reader.fallback_branch(slug, br)
+                if rel and rel.startswith("release/"):
+                    br = rel
+                    self.branches[slug] = br
             snap = fetch_snapshot(self.reader, slug, br, self.cfg, self.log)
             if not snap["files"] and not branch and slug not in self.branches:
                 alt = self.reader.fallback_branch(slug, br)
