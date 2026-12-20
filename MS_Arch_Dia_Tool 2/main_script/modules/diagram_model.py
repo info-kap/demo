@@ -4,8 +4,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 PALETTE = [
-    "#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9",
-    "#8E44AD", "#C0392B", "#16A085", "#7F8C8D", "#2C3E50", "#B7950B",
+    "#004C97", "#B83B00", "#006B4E", "#8E24AA", "#C62828", "#00695C",
+    "#1B5E20", "#283593", "#6A1B9A", "#4E342E", "#AD1457", "#1F2D3D",
 ]
 
 LANE_ORDER = ["business", "source", "api1", "api2", "api3", "dest"]
@@ -72,6 +72,17 @@ class DiagramModel:
     scope_desc: str
     switches: dict
     is_integrated: bool
+
+
+def _true_api_lane(name, default_lane):
+    n = (name or "").lower()
+    if "xapi" in n or n.startswith("ea-"):
+        return "api1"
+    if "papi" in n or n.startswith("pa-"):
+        return "api2"
+    if "sapi" in n or n.startswith("sa-"):
+        return "api3"
+    return default_lane
 
 
 def _add_unique(lst, val):
@@ -193,7 +204,8 @@ def build_model(rows, switches, registry, cfg, log, env="", scope_desc="ALL",
         chain = []
         for idx, lane in enumerate(("api1", "api2", "api3"), start=1):
             if r[lane] != "NA":
-                nd = ensure_node(lane, r[lane], r)
+                true_lane = _true_api_lane(r[lane], lane)
+                nd = ensure_node(true_lane, r[lane], r)
                 if switches.get("core%d" % idx, True):
                     _add_unique(nd.cores, r.get("core%d" % idx, "NA"))
                 if switches.get("sum%d" % idx, True):
