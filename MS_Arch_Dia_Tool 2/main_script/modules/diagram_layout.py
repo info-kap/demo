@@ -118,7 +118,7 @@ def _system_fill(name):
     return PASTELS[zlib.crc32(low.encode("utf-8")) % 8]
 
 
-def _node_style(nd, model, cfg, logos, show_summary):
+def _node_style(nd, model, cfg, logos, show_summary, w=STD_W, h=STD_H):
     dim_op = int(cfg.get("diagram.dim_opacity", 20))
     sw = 3 if nd.focused else 1
     parts = ["rounded=1", "arcSize=10", "html=1", "whiteSpace=wrap", "strokeWidth=%d" % sw]
@@ -139,8 +139,21 @@ def _node_style(nd, model, cfg, logos, show_summary):
         logo = logos.get(nd.name.lower())
         if logo:
             ext, b64 = logo
-            parts += ["shape=label", "image=data:image/%s,%s" % (ext, b64),
-                      "imageWidth=18", "imageHeight=18", "imageAlign=left", "spacingLeft=24"]
+            try:
+                pct = max(10, min(100, int(cfg.get("diagram.logo_size_percent", 50))))
+            except (TypeError, ValueError):
+                pct = 50
+            if pct >= 90:
+                img_w = max(16, int(w * pct / 100))
+                img_h = max(16, int(h * pct / 100))
+                parts += ["shape=label", "image=data:image/%s,%s" % (ext, b64),
+                          "imageWidth=%d" % img_w, "imageHeight=%d" % img_h,
+                          "imageAlign=center", "imageVerticalAlign=middle"]
+            else:
+                side = max(16, int(min(w, h) * pct / 100))
+                parts += ["shape=label", "image=data:image/%s,%s" % (ext, b64),
+                          "imageWidth=%d" % side, "imageHeight=%d" % side,
+                          "imageAlign=left", "spacingLeft=%d" % (side + 8)]
 
     if nd.dimmed:
         parts += ["opacity=%d" % dim_op, "textOpacity=%d" % dim_op]
@@ -475,7 +488,7 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
             id=nid,
             label=_node_label(nd, model, cfg, show_sum, nw, nh),
             tooltip=_node_tooltip(nd, model, cfg),
-            style=_node_style(nd, model, cfg, logos, show_sum),
+            style=_node_style(nd, model, cfg, logos, show_sum, nw, nh),
             x=nx, y=ny, w=nw, h=nh,
             attrs={
                 "tool": "mule-arch-phase2",
