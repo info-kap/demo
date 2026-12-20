@@ -8,6 +8,7 @@
 
 repository_provider: bitbucket      # [OPTIONAL] bitbucket | github (planned, not built) | local (folder of repos, for tests)
 default_branch: main                # [OPTIONAL] used when the input Excel has no branch
+prefer_latest_release: false        # [OPTIONAL] true = prefer latest release/* branch over default_branch
 
 bitbucket:
   api_base: https://api.bitbucket.org/2.0     # [ADVANCED]
