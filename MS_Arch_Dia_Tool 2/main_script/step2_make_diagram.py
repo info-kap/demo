@@ -75,6 +75,8 @@ def main(argv=None):
     ap.add_argument("--animate", default=None, help="Comma-separated JourneyIDs to animate")
     ap.add_argument("--focus", default=None, help="Comma-separated JourneyIDs to focus")
     ap.add_argument("--include-blank-status", action="store_true", help="Also draw rows with blank Status")
+    ap.add_argument("--line-spacing", type=int, default=None, help="1-10 scale for arrow spacing (overrides main_config.yml)")
+    ap.add_argument("--component-spacing", type=int, default=None, help="1-10 scale for box/lane spacing (overrides main_config.yml)")
     ap.add_argument("--yes", action="store_true", help="Accepted for symmetry with Phase 1")
     args = ap.parse_args(argv)
 
@@ -84,6 +86,10 @@ def main(argv=None):
     try:
         check_python()
         cfg = load_config(ROOT, args.config or None)
+        if args.line_spacing is not None:
+            cfg.data.setdefault("diagram", {})["line_spacing"] = args.line_spacing
+        if args.component_spacing is not None:
+            cfg.data.setdefault("diagram", {})["component_spacing"] = args.component_spacing
         log_dir = _ensure_inside_root(cfg.path("log_folder", "log"), "log_folder")
         log, log_path, wc = _setup_phase2_logging(str(log_dir), cfg.get("logging.level", "INFO"), stamp)
 
