@@ -26,14 +26,14 @@ class RepoReader:
     def fallback_branch(self, repo, tried_branch):
         return None
 
-    def walk_files(self, repo, branch, start, exts, max_files):
+    def walk_files(self, repo, branch, start, exts, max_files, skip_secrets=True):
         out, q = [], deque([start])
         while q and len(out) < max_files:
             d = q.popleft()
             for p, kind in self.list_tree(repo, branch, d):
                 if kind == "dir":
                     q.append(p)
-                elif p.lower().endswith(exts) and not SKIP_NAME.search(os.path.basename(p)):
+                elif p.lower().endswith(exts) and (not skip_secrets or not SKIP_NAME.search(os.path.basename(p))):
                     out.append(p)
                     if len(out) >= max_files:
                         break
@@ -226,7 +226,7 @@ def fetch_snapshot(reader, repo, branch, cfg, log):
 
     for p in ("pom.xml", "mule-artifact.json"):
         grab(p)
-    mule = reader.walk_files(repo, branch, "src/main/mule", (".xml",), max_files)
+    mule = reader.walk_files(repo, branch, "src/main/mule", (".xml",), max_files, skip_secrets=False)
     res = reader.walk_files(repo, branch, "src/main/resources",
                             (".yaml", ".yml", ".properties", ".raml"), max_files)
     if len(mule) + len(res) >= max_files:
