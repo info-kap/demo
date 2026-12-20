@@ -138,22 +138,13 @@ def _node_style(nd, model, cfg, logos, show_summary, w=STD_W, h=STD_H):
                 parts.append("dashed=1")
         logo = logos.get(nd.name.lower())
         if logo:
-            ext, b64 = logo
             try:
                 pct = max(10, min(100, int(cfg.get("diagram.logo_size_percent", 50))))
             except (TypeError, ValueError):
                 pct = 50
-            if pct >= 90:
-                img_w = max(16, int(w * pct / 100))
-                img_h = max(16, int(h * pct / 100))
-                parts += ["shape=label", "image=data:image/%s,%s" % (ext, b64),
-                          "imageWidth=%d" % img_w, "imageHeight=%d" % img_h,
-                          "imageAlign=center", "imageVerticalAlign=middle"]
-            else:
+            if pct < 90:
                 side = max(16, int(min(w, h) * pct / 100))
-                parts += ["shape=label", "image=data:image/%s,%s" % (ext, b64),
-                          "imageWidth=%d" % side, "imageHeight=%d" % side,
-                          "imageAlign=left", "spacingLeft=%d" % (side + 8)]
+                parts.append("spacingLeft=%d" % (side + 8))
 
     if nd.dimmed:
         parts += ["opacity=%d" % dim_op, "textOpacity=%d" % dim_op]
@@ -499,6 +490,31 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
                 "excel_rows": ",".join(str(x) for x in nd.excel_rows),
             },
         ))
+        if nd.lane not in API_FILLS and nd.lane not in ("notif", "business"):
+            logo = logos.get(nd.name.lower())
+            if logo:
+                ext, b64 = logo
+                try:
+                    pct = max(10, min(100, int(cfg.get("diagram.logo_size_percent", 50))))
+                except (TypeError, ValueError):
+                    pct = 50
+                if pct >= 90:
+                    lw = max(16, int(nw * pct / 100))
+                    lh = max(16, int(nh * pct / 100))
+                    lx, ly = (nw - lw) // 2, (nh - lh) // 2
+                else:
+                    side = max(16, int(min(nw, nh) * pct / 100))
+                    lw, lh = side, side
+                    lx, ly = 8, (nh - side) // 2
+                badges.append(PageItem(
+                    kind="logo",
+                    id="logo_%s" % nid,
+                    label="",
+                    tooltip="",
+                    style="shape=image;html=1;aspect=fixed;imageAspect=0;image=data:image/%s,%s;" % (ext, b64),
+                    x=lx, y=ly, w=lw, h=lh,
+                    parent=nid,
+                ))
         if nd.lane in API_FILLS and model.switches.get("flags", False) and nd.flags:
             flag_lines = [ln.strip() for f in nd.flags for ln in f.splitlines() if ln.strip()][:5]
             badges.append(PageItem(
