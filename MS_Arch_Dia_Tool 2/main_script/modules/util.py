@@ -40,6 +40,11 @@ def now_stamp():
 def setup_logging(log_dir, level="INFO"):
     os.makedirs(log_dir, exist_ok=True)
     path = os.path.join(log_dir, "run-%s.log" % now_stamp())
+    try:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(errors="replace")
+    except Exception:
+        pass
     logger = logging.getLogger("archtool")
     logger.handlers.clear()
     logger.setLevel(getattr(logging, str(level).upper(), logging.INFO))
