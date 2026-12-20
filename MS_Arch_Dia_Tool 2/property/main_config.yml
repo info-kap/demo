@@ -87,6 +87,7 @@ diagram:
   show_function_summary: true                 # [OPTIONAL] true = show LIVE | NOT LIVE | OFF inside API boxes
   process_max_functions_per_api: 5            # [OPTIONAL]
   logo_folder: user_input/system_logo         # [OPTIONAL]
+  logo_size_percent: 50                       # [OPTIONAL] 10-100: % of component size (100 = full component)
   output_integrated: output/integrated        # [ADVANCED]
   output_independent: output/independent      # [ADVANCED]
   reports_folder: output/reports              # [ADVANCED]
