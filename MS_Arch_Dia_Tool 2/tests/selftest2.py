@@ -82,7 +82,7 @@ def run_tests():
         _base_row("J-01", "Ready", Animate="T", Focus="T",
                   **{"Function + Pattern": "post: /very/long/endpoint/path/exceeding/15"}),
         _base_row("J-02", "Approved",
-                  **{"Mule API 3": "very-long-system-api-name-exceeding-18",
+                  **{"Mule API 3": "very-long-system-api-name-exceeding-box-capacity-over-ninety-characters-long-sapi-name",
                      "Destination System": "SAP & <Special> \"Quotes\"",
                      "Connection Type (before Destination)": "=cmd|'test'!A0"}),
         _base_row("J-03", "Pending"),
@@ -139,7 +139,7 @@ def run_tests():
     assert long_edge and long_edge[0].get("label").endswith("..."), long_edge[0].get("label")
     assert "exceeding/15" in (long_edge[0].get("tooltip") or "")
 
-    long_box = [o for o in objs if "exceeding-18" in (o.get("full_name") or "")]
+    long_box = [o for o in objs if "over-ninety-characters" in (o.get("full_name") or "")]
     assert long_box and "..." in long_box[0].get("label"), long_box[0].get("label")
 
     # Test 12: Running twice never overwrites earlier files
@@ -163,9 +163,9 @@ def run_tests():
     t3 = ET.parse(d3).getroot()
     assert not [o for o in t3.findall(".//object") if o.get("lane") == "business"], "Business lane should be removed"
     assert [o for o in t3.findall(".//object") if o.get("lane") == "api1"], "API1 must be forced to T"
-    skip_e = [o for o in t3.findall(".//object") if (o.get("edge_key") or "").startswith("api1:") and ":api3:" in (o.get("edge_key") or "")]
+    skip_e = [o for o in t3.findall(".//object") if (o.get("edge_key") or "").startswith("api1:") and "->api3:" in (o.get("edge_key") or "")]
     assert skip_e and skip_e[0].find(".//Array[@as='points']") is not None, "Skipped lane edge must have waypoints"
-    assert skip_e[0].get("label") == "HTTP-get: /skip"
+    assert skip_e[0].get("label") == "/skip (HTTP-get)"
 
     # Test 8 & 9: Scope, exit 4 for process in integrated, independent + both pages
     assert step2.main(["--input", str(wb_path), "--mode", "integrated", "--type", "process", "--yes"]) == 4
