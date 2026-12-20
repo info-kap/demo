@@ -75,6 +75,7 @@ def main(argv=None):
     ap.add_argument("--animate", default=None, help="Comma-separated JourneyIDs to animate")
     ap.add_argument("--focus", default=None, help="Comma-separated JourneyIDs to focus")
     ap.add_argument("--include-blank-status", action="store_true", help="Also draw rows with blank Status")
+    ap.add_argument("--allow-single-api", action="store_true", help="Also draw 1-API journeys (e.g. Scheduler -> SAPI)")
     ap.add_argument("--line-spacing", type=int, default=None, help="1-10 scale for arrow spacing (overrides main_config.yml)")
     ap.add_argument("--component-spacing", type=int, default=None, help="1-10 scale for box/lane spacing (overrides main_config.yml)")
     ap.add_argument("--yes", action="store_true", help="Accepted for symmetry with Phase 1")
@@ -113,6 +114,7 @@ def main(argv=None):
             env_arg=args.env or None,
             scope_arg=args.scope or None,
             include_blank_status=args.include_blank_status,
+            allow_single_api=args.allow_single_api,
         )
 
         skip_csv = rep_dir / ("skipped-rows-%s.csv" % stamp)
