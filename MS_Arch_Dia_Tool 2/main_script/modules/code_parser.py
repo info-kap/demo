@@ -542,14 +542,18 @@ def parse_repo(name, branch, env, snapshot, registry, cfg, log):
 
 def _functions(repo):
     router = any(f.apikit for f in repo.flows.values())
+    seen_http = set()
     for f in repo.flows.values():
         if f.commented:
             continue
         m = APIKIT_FLOW.match(f.name)
         if m and router:
+            method = m.group(1).upper()
             path = re.sub(r"\(([^)]*)\)", r"{\1}", m.group(2).replace("\\", "/"))
-            repo.functions.append(Function("%s %s" % (m.group(1).upper(), path), "http",
-                                           m.group(1).upper(), path, f.name))
+            hk = (method, norm_path(path))
+            if hk not in seen_http:
+                seen_http.add(hk)
+                repo.functions.append(Function("%s %s" % (method, path), "http", method, path, f.name))
             continue
         for s in f.sources:
             if s["key"] == "http:listener" and not f.apikit:
@@ -557,7 +561,10 @@ def _functions(repo):
                 if repo.listener_base and p.startswith(repo.listener_base):
                     p = p[len(repo.listener_base):] or "/"
                 method = (s["methods"] or "ANY").split(",")[0].strip().upper() or "ANY"
-                repo.functions.append(Function("%s %s" % (method, p), "http", method, p, f.name))
+                hk = (method, norm_path(p))
+                if hk not in seen_http:
+                    seen_http.add(hk)
+                    repo.functions.append(Function("%s %s" % (method, p), "http", method, p, f.name))
             elif s["key"] == "scheduler":
                 repo.functions.append(Function("scheduler:" + f.name, "scheduler", flow=f.name, schedule=s["schedule"]))
             elif s["system"] == "MQ":
