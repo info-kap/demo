@@ -6,21 +6,21 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-LANE_PITCH = 380
+LANE_PITCH = 440
 START_X = 40
 TITLE_Y = 10
 TITLE_H = 30
 HEADING_Y = 50
 HEADING_H = 30
 FIRST_NODE_Y = 110
-NODE_GAP_Y = 40
+NODE_GAP_Y = 50
 STD_W = 200
 STD_H = 60
 API_W = 220
 API_H_SUM = 90
 API_H_PLAIN = 60
-MAX_NODE_H = 500
-NOTIF_OFFSET_Y = 120
+MAX_NODE_H = 650
+NOTIF_OFFSET_Y = 140
 NOTIF_GAP_X = 40
 
 API_FILLS = {
@@ -152,9 +152,12 @@ def _summary_line(raw_sum):
     return s[:30]
 
 
-def _node_label(nd, model, cfg, show_summary):
-    max_box = int(cfg.get("diagram.label_max_chars_box", 18))
-    disp = html.escape(_trunc(nd.name, max_box))
+def _node_label(nd, model, cfg, show_summary, w=API_W, h=API_H_PLAIN):
+    chars_per_line = max(12, int((w - 20) / 7))
+    avail_h = (h - 24) if (nd.lane in API_FILLS and show_summary and nd.summaries) else (h - 12)
+    max_lines = max(1, min(3, int(avail_h / 16)))
+    box_cap = max(int(cfg.get("diagram.label_max_chars_box", 18)), chars_per_line * max_lines)
+    disp = html.escape(_trunc(nd.name, box_cap))
     if nd.lane in API_FILLS and show_summary and nd.summaries:
         sline = html.escape(_summary_line(nd.summaries[0]))
         return "<b>%s</b><br/><font style=\"font-size:10px\">%s</font>" % (disp, sline)
@@ -216,9 +219,17 @@ def _port_y(idx, count, node_h, gap_min, gap_max):
     return max(0.05, min(0.95, y))
 
 
+def _format_edge_label(label):
+    s = str(label or "").strip()
+    m = re.match(r"^(HTTP-[A-Za-z]+):\s*(.+)$", s, re.I)
+    if m:
+        return "%s (%s)" % (m.group(2).strip(), m.group(1))
+    return s
+
+
 def _edge_style(ed, exit_x, exit_y, entry_x, entry_y, cfg):
     dim_op = int(cfg.get("diagram.dim_opacity", 20))
-    sw = 3 if ed.focused else 1
+    sw = 3 if ed.focused else 2
     is_mq = (ed.label or "").upper().startswith("MQ-")
     lbl_bg = "#EDE7F6" if is_mq else "#FFFFFF"
     lbl_fg = "#4A148C" if is_mq else ed.color
@@ -258,15 +269,30 @@ def _lane_title(lane):
     }[lane]
 
 
+def _scale_level(val, default=5):
+    try:
+        n = int(val)
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(10, n))
+
+
 def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name="Architecture Diagram"):
     from .diagram_model import LANE_ORDER
     logos = _load_logos(cfg, root, log)
-    gap_min = max(18, int(cfg.get("diagram.edge_gap_min", 12)))
-    gap_max = max(20, int(cfg.get("diagram.edge_gap_max", 15)))
-    max_edge_chars = int(cfg.get("diagram.label_max_chars_edge", 15))
+    ls = _scale_level(cfg.get("diagram.line_spacing", 5), 5)
+    cs = _scale_level(cfg.get("diagram.component_spacing", 5), 5)
+    lane_pitch = 340 + (cs - 1) * 25
+    node_gap_y = 30 + (cs - 1) * 5
+    gap_min = max(12 + (ls - 1) * 3, int(cfg.get("diagram.edge_gap_min", 12)))
+    gap_max = max(16 + (ls - 1) * 3, int(cfg.get("diagram.edge_gap_max", 15)))
+    skip_step_y = 14 + int((ls - 1) * 2.5)
+    skip_step_x = 10 + int((ls - 1) * 1.5)
+    max_node_h = max(MAX_NODE_H, gap_min * 30)
+    max_edge_chars = max(24, int(cfg.get("diagram.label_max_chars_edge", 15)))
 
     lane_idx = {ln: i for i, ln in enumerate(model.lanes)}
-    lane_x = {ln: START_X + i * LANE_PITCH for ln, i in lane_idx.items()}
+    lane_x = {ln: START_X + i * lane_pitch for ln, i in lane_idx.items()}
 
     # Count edges per node for dynamic height
     in_edges = {k: [] for k in model.nodes}
@@ -297,15 +323,15 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
             w = API_W if is_api else STD_W
             base_h = (API_H_SUM if show_sum else API_H_PLAIN) if is_api else STD_H
             n_att = max(len(in_edges[nd.key]), len(out_edges[nd.key]))
-            h = min(MAX_NODE_H, max(base_h, gap_min * (n_att + 1) + 20))
+            h = min(max_node_h, max(base_h, gap_min * (n_att + 1) + 20))
             coords[nd.key] = (lane_x[ln], y, w, h, show_sum)
             max_bottom = max(max_bottom, y + h)
-            y += h + NODE_GAP_Y
+            y += h + node_gap_y
 
     # Place notification nodes below everything (and below any skipped-lane tracks)
     skip_total = sum(1 for ek in model.edge_order if model.edges[ek].skip_lanes)
     if notif_nodes:
-        ny = max_bottom + NOTIF_OFFSET_Y + skip_total * 22
+        ny = max_bottom + NOTIF_OFFSET_Y + skip_total * skip_step_y
         used_ranges = []
         for nd in notif_nodes:
             # Find caller lane x
@@ -319,7 +345,7 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
 
     # Build PageItems in Z-order: title & banner -> edges -> nodes -> badges
     items = []
-    total_w = max(200, len(model.lanes) * LANE_PITCH - (LANE_PITCH - API_W))
+    total_w = max(200, len(model.lanes) * lane_pitch - (lane_pitch - API_W))
     title_txt = "Architecture - %s - generated %s" % (model.scope_desc, stamp)
     if model.switches.get("env", False) and model.env:
         title_txt += " | Environment: %s" % model.env
@@ -385,6 +411,8 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
             ex_x = max(0.1, min(0.9, 0.5 + (oi - (len(n_out) - 1) / 2.0) * 0.12))
             en_x = max(0.1, min(0.9, 0.5 + (ii - (len(n_in) - 1) / 2.0) * 0.12))
             ex_y, en_y = 1.0, 0.0
+        elif ed.src_key[0] == ed.dst_key[0]:
+            ex_x, ex_y, en_x, en_y = 1.0, 0.7, 1.0, 0.3
         else:
             o_idx = out_sorted[ed.src_key].index(ed)
             i_idx = in_sorted[ed.dst_key].index(ed)
@@ -393,7 +421,10 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
             en_y = _port_y(i_idx, len(in_sorted[ed.dst_key]), dh, gap_min, gap_max)
 
         waypoints = []
-        if ed.skip_lanes:
+        if ed.kind != "notif" and ed.src_key[0] == ed.dst_key[0]:
+            loop_x = sx + sw + 28
+            waypoints = [(loop_x, int(round(sy + ex_y * sh))), (loop_x, int(round(dy + en_y * dh)))]
+        elif ed.skip_lanes:
             a_idx = lane_idx[ed.src_key[0]]
             b_idx = lane_idx[ed.dst_key[0]]
             low_bot = max(
@@ -403,13 +434,15 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
                 default=max_bottom,
             )
             rk = skip_rank[ekey]
-            wy = low_bot + 40 + 22 * rk
-            x_off_src = 20 + (rk % 9) * 12
-            x_off_dst = 28 + (rk % 9) * 13
+            wy = low_bot + 40 + skip_step_y * rk
+            corridor = max(60, lane_pitch - API_W - 40)
+            tracks = max(4, corridor // max(8, skip_step_x))
+            x_off_src = 22 + (rk % tracks) * max(8, skip_step_x - 2)
+            x_off_dst = 30 + (rk % tracks) * skip_step_x
             entry_abs_y = int(round(dy + en_y * dh))
             waypoints = [(sx + sw + x_off_src, wy), (dx - x_off_dst, wy), (dx - x_off_dst, entry_abs_y)]
 
-        short_lbl = _trunc(ed.label, max_edge_chars) if ed.label else ""
+        short_lbl = _trunc(_format_edge_label(ed.label), max_edge_chars) if ed.label else ""
         items.append(PageItem(
             kind="edge",
             id="e%d" % (i + 1),
@@ -437,7 +470,7 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
         items.append(PageItem(
             kind="node",
             id=nid,
-            label=_node_label(nd, model, cfg, show_sum),
+            label=_node_label(nd, model, cfg, show_sum, nw, nh),
             tooltip=_node_tooltip(nd, model, cfg),
             style=_node_style(nd, model, cfg, logos, show_sum),
             x=nx, y=ny, w=nw, h=nh,
