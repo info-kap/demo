@@ -104,7 +104,10 @@ def _load_logos(cfg, root, log):
             log.warning("Logo file '%s' exceeds 2 MB; skipped.", fname)
             continue
         b64 = base64.b64encode(fpath.read_bytes()).decode("ascii")
-        logos[sys_name.lower()] = (ext, b64)
+        for alias in sys_name.split(","):
+            a = alias.strip().lower()
+            if a:
+                logos[a] = (ext, b64)
     return logos
 
 
