@@ -107,6 +107,50 @@ def write_workbook(path, data, cfg):
         pass
 
 
+def write_clean_workbook(path, rows, cfg):
+    """Write a manager-friendly 1-tab workbook (15 core columns + Animate, Focus)."""
+    clean_hdrs = HEADERS[:15] + HEADERS[-2:]
+    clean_keys = KEYS[:15] + KEYS[-2:]
+    wb = Workbook()
+    ws = wb.active
+    ws.title = MAIN_SHEET
+    tf_above = str(cfg.get("excel.tf_row", "above")).lower() == "above"
+    hdr_row = 2 if tf_above else 1
+    if tf_above:
+        for j, (h, tf, w) in enumerate(clean_hdrs, 1):
+            c = ws.cell(1, j, tf)
+            c.fill, c.alignment = _TF, Alignment(horizontal="center")
+        dv = DataValidation(type="list", formula1='"T,F"', allow_blank=False)
+        ws.add_data_validation(dv)
+        dv.add("A1:%s1" % get_column_letter(len(clean_hdrs)))
+    for j, (h, tf, w) in enumerate(clean_hdrs, 1):
+        c = ws.cell(hdr_row, j, h)
+        c.fill, c.font, c.alignment = _HDR, _WHITE, Alignment(wrap_text=True, vertical="center")
+        ws.column_dimensions[get_column_letter(j)].width = w
+    for i, row in enumerate(rows, hdr_row + 1):
+        lines = 1
+        for j, k in enumerate(clean_keys, 1):
+            v = row.get(k, "")
+            if v in ("", None) and 2 <= j <= 14 and k != "notif_from":
+                v = "NA"
+            c = set_cell(ws.cell(i, j), v)
+            c.alignment = _WRAP
+            lines = max(lines, str(v).count("\n") + 1)
+        ws.row_dimensions[i].height = min(15 * lines, 105)
+    last = hdr_row + max(len(rows), 1) + 200
+    dv2 = DataValidation(type="list", formula1='"TRUE,FALSE"', allow_blank=True)
+    ws.add_data_validation(dv2)
+    for col in (len(clean_hdrs) - 1, len(clean_hdrs)):
+        L = get_column_letter(col)
+        dv2.add("%s%d:%s%d" % (L, hdr_row + 1, L, last))
+    ws.freeze_panes = ws.cell(hdr_row + 1, 2)
+    wb.save(path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 def read_existing_workbook(path):
     """Read an existing Phase 1 workbook into the same dict structure used by write_workbook."""
     wb = load_workbook(path, read_only=True, data_only=True)
