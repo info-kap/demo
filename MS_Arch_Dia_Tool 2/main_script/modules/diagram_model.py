@@ -190,9 +190,11 @@ def build_model(rows, switches, registry, cfg, log, env="", scope_desc="ALL",
         return ed
 
     neutral = str(cfg.get("diagram.neutral_shared_edge_color", "#7F7F7F"))
+    show_func = switches.get("func", True) and bool(cfg.get("diagram.show_function_pattern", True))
+    show_biz = switches.get("business", True) and bool(cfg.get("diagram.show_business_user", True))
 
     for r in sorted_rows:
-        biz_node = ensure_node("business", r["business"], r) if (switches.get("business", True) and r["business"] != "NA") else None
+        biz_node = ensure_node("business", r["business"], r) if (show_biz and r["business"] != "NA") else None
         src_node = ensure_node("source", r["source"], r) if r["source"] != "NA" else None
         if src_node:
             if switches.get("client", True):
@@ -219,7 +221,7 @@ def build_model(rows, switches, registry, cfg, log, env="", scope_desc="ALL",
 
         dest_node = ensure_node("dest", r["dest"], r) if r["dest"] != "NA" else None
 
-        func_lbl = r["func"] if (switches.get("func", True) and r["func"] != "NA") else ""
+        func_lbl = r["func"] if (show_func and r["func"] != "NA") else ""
         src_lbl = r["conn_src"] if (switches.get("conn_src", True) and r["conn_src"] != "NA") else ""
 
         first_api = chain[0][1]
@@ -229,7 +231,7 @@ def build_model(rows, switches, registry, cfg, log, env="", scope_desc="ALL",
             ensure_edge(biz_node.key, first_api.key, func_lbl, "main", r)
 
         if src_node:
-            extra = r["func"] if (not biz_node and switches.get("func", True) and r["func"] != "NA") else ""
+            extra = r["func"] if (not biz_node and show_func and r["func"] != "NA") else ""
             ensure_edge(src_node.key, first_api.key, src_lbl, "main", r, extra_tip=extra)
 
         for i in range(len(chain) - 1):
