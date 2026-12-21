@@ -47,3 +47,12 @@ Expected output: `ALL 12 ACCEPTANCE TESTS PASSED`
 - **Log:** `log\phase2-run-<DATE_TIME>.log`
 
 Open any `.drawio` file in **draw.io** (desktop app or app.diagrams.net) to view it.
+
+
+
+Run this from your Tools\ folder on Windows to test your Anypoint token, prod API instances, and contracts_url_template consumer lookup (no secrets are printed):
+
+python -c "import logging, sys; from pathlib import Path; sys.path.insert(0, 'main_script'); from modules.config_loader import load_config, load_credentials; from modules.http_client import HttpClient; from modules.anypoint_reader import AnypointReader; log=logging.getLogger('t'); cfg=load_config(Path('.')); creds=load_credentials(cfg, log); http=HttpClient(cfg.data['connection'], creds, log); a=AnypointReader(cfg, http, creds, log); print('available:', a.available()); print('instances:', len(a._instances_for('prod'))); print('consumers:', a.consumers('azure-b2b-xapi', 'prod'))"
+
+If everything is configured properly, it prints available: True, the count of prod API instances, and the consumer app list (or [] with a note if azure-b2b-xapi has no contracts).
+Replace 'azure-b2b-xapi' with any API name in your org, or 'prod' with 'qa' / 'dev' if needed.
