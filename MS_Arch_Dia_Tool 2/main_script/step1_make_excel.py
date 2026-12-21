@@ -54,9 +54,30 @@ def _source_abbr(source):
     return "".join(w[:3] for w in words[:2])[:6]
 
 
+_STOP_FLOW_TOKENS = {
+    "xapi", "papi", "sapi", "impl", "main", "flow", "subflow", "config", "json",
+    "application", "post", "get", "put", "patch", "delete", "http", "https",
+    "rehlko", "prod", "pord", "dev", "qa", "int", "azure", "api",
+}
+
+
+def _app_business(app, api_name):
+    s = re.sub(r"[-_](?:prod|pord|qa|dev|int)$", "", (app or "").strip(), flags=re.I)
+    api_pat = re.escape(api_name or "").replace(r"\-", r"[-_]?")
+    if api_pat:
+        s = re.sub(r"^a*" + api_pat + r"[-_]*", "", s, flags=re.I)
+    s = re.sub(r"[-_]+", " ", s).strip()
+    return s.title() if s else ""
+
+
 def resolve_sources(pr, fn, apps, analytics, reg, ign=()):
     cands = code_candidates(pr, fn, ign) or ["Unknown Source"]
-    flow_tokens = {t for f in pr.closure(fn.flow) for t in re.split(r"[-_]", f.name.lower()) if len(t) >= 4}
+    api_words = set(re.split(r"[-_]", pr.name.lower())) | _STOP_FLOW_TOKENS
+    flow_tokens = {
+        t for f in pr.closure(fn.flow)
+        for t in re.split(r"[-_:\\/]+", f.name.lower())
+        if len(t) >= 4 and t not in api_words
+    }
     out = []
     for cand in cands:
         cl = re.sub(r"[\s\-_]", "", cand.lower())
@@ -75,9 +96,14 @@ def resolve_sources(pr, fn, apps, analytics, reg, ign=()):
             ms2, mb2 = reg.mapped_app("%s %s" % (source, fn.pattern))
             if ms2 and source == "Unknown Source":
                 source = ms2
-            business = mb2 or "Unknown Business"
+            business = mb2
+        if not business and matched:
+            business = _app_business(matched[0][0], pr.name)
+        canon_src = reg.canonical_system(source)
+        if not business:
+            business = canon_src if canon_src != "Unknown Source" else "Unknown Business"
         score = (cand != "Unknown Source") + bool(matched) + mon
-        out.append({"source": reg.canonical_system(source), "business": business,
+        out.append({"source": canon_src, "business": business,
                     "client": "; ".join(sorted(names)) or "Unknown", "cand": cand,
                     "confidence": {3: "HIGH", 2: "MEDIUM", 1: "LOW"}.get(score, "NONE"),
                     "ev_contract": bool(matched), "ev_monitor": mon})
