@@ -14,7 +14,8 @@ from modules.chain_builder import ChainBuilder, assign_layers            # noqa:
 from modules.code_parser import norm_path                                # noqa: E402
 from modules.config_loader import (ConfigError, check_python, find_placeholders,   # noqa: E402
                                    load_config, load_credentials)
-from modules.excel_writer import read_existing_workbook, read_input, write_input_template, write_workbook  # noqa: E402
+from modules.excel_writer import (read_existing_workbook, read_input, write_clean_workbook,  # noqa: E402
+                                  write_input_template, write_workbook)
 from modules.http_client import HttpClient                               # noqa: E402
 from modules.registry import Registry                                    # noqa: E402
 from modules.repo_reader import make_reader                              # noqa: E402
@@ -38,6 +39,19 @@ def code_candidates(pr, fn, ign=()):
         if m and title(m.group(1)) not in out:
             out.append(title(m.group(1)))
     return out
+
+
+def _source_abbr(source):
+    s = (source or "").strip()
+    if not s or s.lower() in ("unknown source", "na", "n/a"):
+        return "uns"
+    words = [re.sub(r"[^a-z0-9]", "", w.lower()) for w in re.split(r"[\s\-_]+", s)]
+    words = [w for w in words if w]
+    if not words:
+        return "uns"
+    if len(words) == 1:
+        return words[0][:6]
+    return "".join(w[:3] for w in words[:2])[:6]
 
 
 def resolve_sources(pr, fn, apps, analytics, reg, ign=()):
@@ -180,11 +194,14 @@ def main():
                         disabled_skipped += 1
                         continue
                     for s in srcs:
-                        counters[slug] = counters.get(slug, 0) + 1
+                        counters["_total"] = counters.get("_total", 0) + 1
                         made += 1
                         apis = [n.api for n in p.nodes]
                         layers, overflow = assign_layers(apis)
-                        row = {"jid": "%s-%02d" % (slug, counters[slug]), "func": fn.pattern,
+                        dest_sys = p.leaf["system"] if p.leaf else ""
+                        dest_abbr = _source_abbr(dest_sys) if dest_sys else "na"
+                        row = {"jid": "%s-%s-%s-%02d" % (_source_abbr(s["source"]), slug, dest_abbr, counters["_total"]),
+                               "func": fn.pattern,
                                "business": s["business"], "source": s["source"], "conn_src": fn.conn_label,
                                "client": s["client"], "confidence": s["confidence"], "env": env,
                                "repos": "; ".join("%s@%s" % (a, b.parsed[a].branch) for a in apis if a in b.parsed),
@@ -269,9 +286,22 @@ def main():
         if prev_files:
             try:
                 prev = read_existing_workbook(str(prev_files[0]))
+                clean_files = sorted(out.glob("Mule_Journeys_Clean-*.xlsx"), key=lambda p: p.stat().st_mtime, reverse=True)
+                clean_by_jid = {}
+                if clean_files and clean_files[0].stat().st_mtime >= prev_files[0].stat().st_mtime:
+                    try:
+                        c_prev = read_existing_workbook(str(clean_files[0]))
+                        clean_by_jid = {r.get("jid", ""): r for r in c_prev["rows"] if r.get("jid")}
+                    except Exception:
+                        pass
                 ok_slugs = {slug for _, slug, st, _ in results if st == "OK"}
                 touched = ok_slugs | {api for b in builders.values() for api in b.parsed}
                 old_by_jid = {r.get("jid", ""): r for r in prev["rows"] if r.get("jid")}
+                for jid, cr in clean_by_jid.items():
+                    if jid in old_by_jid:
+                        for fld in ("status", "animate", "focus"):
+                            if cr.get(fld):
+                                old_by_jid[jid][fld] = cr[fld]
                 for nr in data["rows"]:
                     old = old_by_jid.get(nr.get("jid", ""))
                     if old:
@@ -284,8 +314,16 @@ def main():
                 kept_rows = [
                     r for r in prev["rows"]
                     if r.get("api1") not in ok_slugs
-                    and not any(r.get("jid", "").startswith(sl + "-") for sl in ok_slugs)
+                    and not any(r.get("jid", "").startswith(sl + "-") or ("-" + sl + "-") in r.get("jid", "") for sl in ok_slugs)
                 ]
+                max_num = 0
+                for kr in kept_rows:
+                    m = re.search(r"-(\d+)$", kr.get("jid", ""))
+                    if m:
+                        max_num = max(max_num, int(m.group(1)))
+                if max_num:
+                    for idx_n, nr in enumerate(data["rows"], start=max_num + 1):
+                        nr["jid"] = re.sub(r"-\d+$", "-%02d" % idx_n, nr["jid"])
                 data["rows"] = kept_rows + data["rows"]
                 for k in ("details", "apps", "batch", "unknown", "autosel"):
                     kept = [row for row in prev[k] if row and row[0] not in touched]
@@ -294,8 +332,13 @@ def main():
                          prev_files[0].name, len(kept_rows), len(data["rows"]))
             except Exception as e:
                 log.warning("Could not merge with previous Excel %s: %s", prev_files[0].name, e)
-    path = out / ("Mule_Journeys-%s.xlsx" % now_stamp())
+    stamp = now_stamp()
+    path = out / ("Mule_Journeys-%s.xlsx" % stamp)
     write_workbook(str(path), data, cfg)
+    if cfg.get("excel.write_clean_excel", False):
+        clean_path = out / ("Mule_Journeys_Clean-%s.xlsx" % stamp)
+        write_clean_workbook(str(clean_path), data["rows"], cfg)
+        log.info("Clean Excel written: %s", clean_path)
     ok = sum(1 for x in results if x[2] == "OK")
     log.info("Excel written: %s  (%d journey rows; %d of %d input rows OK)", path, len(data["rows"]), ok, len(results))
     return 0 if ok == len(results) else (1 if ok else 3)
