@@ -59,6 +59,7 @@ limits:                                       # [ADVANCED]
 excel:
   tf_row: above                               # [OPTIONAL] above = T/F switch row above the headers | none
   append_to_last_excel: false                 # [OPTIONAL] true = merge with newest output/excel/Mule_Journeys-*.xlsx
+  write_clean_excel: true                     # [OPTIONAL] true = also write manager-friendly Mule_Journeys_Clean-*.xlsx
 
 local_repos_folder: tests/sample_repos        # [OPTIONAL] only used when repository_provider is local
 credentials_file: ../credentials.yml          # [ADVANCED] kept OUTSIDE this tool folder
@@ -85,6 +86,8 @@ diagram:
   dim_opacity: 20                             # [OPTIONAL]
   tooltip_max_lines: 12                       # [ADVANCED]
   show_function_summary: true                 # [OPTIONAL] true = show LIVE | NOT LIVE | OFF inside API boxes
+  show_function_pattern: true                 # [OPTIONAL] false = hide Function + Pattern edge labels
+  show_business_user: true                    # [OPTIONAL] false = hide Business/User lane on diagram
   process_max_functions_per_api: 5            # [OPTIONAL]
   logo_folder: user_input/system_logo         # [OPTIONAL]
   logo_size_percent: 50                       # [OPTIONAL] 10-100: % of component size (100 = full component)
