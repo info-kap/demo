@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from modules.anypoint_reader import AnypointReader                      # noqa: E402
 from modules.chain_builder import ChainBuilder, assign_layers            # noqa: E402
-from modules.code_parse Q1  qassr import norm_path                                # noqa: E402
+from modules.code_parser import norm_path                                # noqa: E402
 from modules.config_loader import (ConfigError, check_python, find_placeholders,   # noqa: E402
                                    load_config, load_credentials)
 from modules.excel_writer import (read_existing_workbook, read_input, write_clean_workbook,  # noqa: E402
