@@ -82,7 +82,9 @@ _NS = (
 for slug, files in {
     "pa-beta-papi": {
         "src/main/mule/global.xml": (
-            '<mule ' + _NS + '><http:request-config name="HTTP_EA"/><http:request-config name="HTTP_SA"/>'
+            '<mule ' + _NS + '>'
+            '<http:request-config name="HTTP_EA"><http:request-connection host="ea-alpha-xapi.cloudhub.io"/></http:request-config>'
+            '<http:request-config name="HTTP_SA"><http:request-connection host="sa-gamma-sapi.cloudhub.io"/></http:request-config>'
             '<anypoint-mq:config name="MQ_CFG"/></mule>'
         ),
         "src/main/mule/sync.xml": (
@@ -95,7 +97,10 @@ for slug, files in {
         ),
     },
     "ea-alpha-xapi": {
-        "src/main/mule/global.xml": '<mule ' + _NS + '><http:listener-config name="L"/><http:request-config name="HTTP_LEGACY"/></mule>',
+        "src/main/mule/global.xml": (
+            '<mule ' + _NS + '><http:listener-config name="L"/>'
+            '<http:request-config name="HTTP_LEGACY"><http:request-connection host="legacy-erp.example.com"/></http:request-config></mule>'
+        ),
         "src/main/mule/items.xml": (
             '<mule ' + _NS + '><flow name="get:\\api\\v1\\items:cfg">'
             '<http:listener config-ref="L" path="/api/v1/items"/>'
@@ -113,7 +118,9 @@ for slug, files in {
         ),
     },
     "pa-direct-papi": {
-        "src/main/mule/global.xml": '<mule ' + _NS + '><http:request-config name="HTTP_SA_DIR"/></mule>',
+        "src/main/mule/global.xml": (
+            '<mule ' + _NS + '><http:request-config name="HTTP_SA_DIR"><http:request-connection host="sa-direct-sapi.cloudhub.io"/></http:request-config></mule>'
+        ),
         "src/main/mule/direct.xml": (
             '<mule ' + _NS + '><flow name="direct-fetch-flow">'
             '<scheduler><scheduling-strategy><fixed-frequency frequency="10" timeUnit="MINUTES"/></scheduling-strategy></scheduler>'
@@ -122,7 +129,10 @@ for slug, files in {
         ),
     },
     "sa-direct-sapi": {
-        "src/main/mule/global.xml": '<mule ' + _NS + '><http:listener-config name="L"/><http:request-config name="HTTP_EXT"/></mule>',
+        "src/main/mule/global.xml": (
+            '<mule ' + _NS + '><http:listener-config name="L"/>'
+            '<http:request-config name="HTTP_EXT"><http:request-connection host="ext-source.example.com"/></http:request-config></mule>'
+        ),
         "src/main/mule/direct.xml": (
             '<mule ' + _NS + '><flow name="get:\\api\\v1\\direct:cfg">'
             '<http:listener config-ref="L" path="/api/v1/direct"/>'
@@ -131,7 +141,9 @@ for slug, files in {
         ),
     },
     "pa-batch-papi": {
-        "src/main/mule/global.xml": '<mule ' + _NS + '><http:request-config name="HTTP_SA"/></mule>',
+        "src/main/mule/global.xml": (
+            '<mule ' + _NS + '><http:request-config name="HTTP_SA"><http:request-connection host="sa-gamma-sapi.cloudhub.io"/></http:request-config></mule>'
+        ),
         "src/main/mule/ordersync.xml": (
             '<mule ' + _NS + '>'
             '<flow name="sched-entry">'
@@ -161,12 +173,11 @@ ws_in = wb_in.active
 ws_in.append(["Run*", "First API (repository name)*", "Branch", "Environment", "Repo Override (optional)"])
 ws_in.append([True, "pa-beta-papi", "main", "dev", ""])
 wb_in.save(pull_in)
-pull_cfg = (
-    "connection:\n  provider: local_folder\n  local_repos_dir: %s\n  default_branch: main\n"
-    "  tls_verify: true\n  timeout_seconds: 10\n  max_retries: 0\n"
-    "anypoint:\n  enabled: false\n  analytics_url_template: ''\n"
-    "run:\n  append_to_last_excel: false\n" % str(pull_dir)
-)
+pull_cfg = re.sub(r"(?m)^repository_provider:\s*\S+", "repository_provider: local",
+                  (ROOT / "property" / "main_config.yml").read_text(encoding="utf-8"))
+pull_cfg = re.sub(r"(?m)^local_repos_folder:\s*.*", "local_repos_folder: " + str(pull_dir).replace("\\", "/"), pull_cfg)
+pull_cfg = re.sub(r"(?m)^(\s*)append_to_last_excel:\s*\S+", r"\1append_to_last_excel: false", pull_cfg)
+pull_cfg = re.sub(r"(?m)^confirm_next_api:\s*\S+", "confirm_next_api: false", pull_cfg)
 pull_cfg_path = pull_dir / "cfg.yml"
 pull_cfg_path.write_text(pull_cfg, encoding="utf-8")
 before_pull = set(glob.glob(str(ROOT / "output" / "excel" / "*.xlsx")))
