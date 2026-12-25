@@ -23,11 +23,13 @@ class AnypointReader:
         self.token_path = a.get("token_path", "/accounts/api/v2/oauth2/token")
         self.contracts_tpl = a.get("contracts_url_template") or ""
         self.analytics_tpl = a.get("analytics_url_template") or ""
+        self.scheduler_tpl = a.get("scheduler_url_template") or ""
         self.http, self.creds, self.log = http, creds, log
         self.org = creds.get("anypoint_org_id")
         self._token = None
         self._instances = {}
         self._apps = {}
+        self._sched_skip_logged = False
         self.problems = []
 
     def available(self):
@@ -145,3 +147,32 @@ class AnypointReader:
         except Exception as e:
             self.problems.append("analytics %s: %s" % (api_name, e))
             return [], "analytics failed: %s" % e
+
+    def scheduler_check(self, api_name, env, code_schedule):
+        """Compare code schedule with Anypoint deployed schedule (read-only cross-check). -> Review Flag or ''."""
+        if not self.scheduler_tpl:
+            if not self._sched_skip_logged:
+                self.log.info("Anypoint scheduler check skipped: scheduler_url_template is empty")
+                self._sched_skip_logged = True
+            return ""
+        if not self.available():
+            return ""
+        try:
+            env_id = (self.creds.get("env_ids") or {}).get(env, "")
+            if not env_id:
+                return ""
+            url = self.scheduler_tpl.format(org=self.org, env=env_id, app=api_name)
+            j = self._get(url if url.startswith("/") else "/" + url)
+            items = j if isinstance(j, list) else (j.get("schedules") or j.get("data") or ([j] if isinstance(j, dict) else []))
+            remote = ""
+            for it in items:
+                if isinstance(it, dict):
+                    remote = str(it.get("cronExpression") or it.get("expression") or it.get("schedule") or it.get("frequency") or "").strip()
+                    if remote:
+                        break
+            if remote and code_schedule and remote != str(code_schedule).strip():
+                return "schedule differs: code %s, Anypoint %s" % (code_schedule, remote)
+            return ""
+        except Exception as e:
+            self.log.info("Anypoint scheduler check skipped for %s: %s", api_name, e)
+            return ""
