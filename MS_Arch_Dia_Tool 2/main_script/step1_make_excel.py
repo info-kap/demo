@@ -217,7 +217,11 @@ def main():
                 if not p.leaf:
                     return False
                 conn = (p.leaf.get("conn") or "").lower()
-                return conn.startswith(("http-get", "sap", "db", "sftp", "ftp", "soap"))
+                if conn.startswith(("http-get", "db-select", "sftp-read", "sftp-list", "ftp-read", "ftp-list")):
+                    return True
+                if conn.startswith("sap") and any(w in conn for w in ("get", "read", "query", "fetch", "list")):
+                    return True
+                return False
 
             def _emit_row(fn, source, conn_src, business, client, confidence,
                           journey_type, trigger, node_groups, dest_leaf):
