@@ -46,6 +46,7 @@ class ChainBuilder:
         self.default_branch = str(cfg.get("default_branch", "main"))
         self.prefer_release = bool(cfg.get("prefer_latest_release", False))
         self.branches = {}
+        self.branch_notes = {}
         self.parsed, self.failed, self.memo, self.decisions = {}, {}, {}, {}
         self.autosel = []
         self.max_depth = int(cfg.get("limits.max_chain_depth", 6))
@@ -66,18 +67,23 @@ class ChainBuilder:
             self.failed[slug] = "max_repos_per_run (%d) reached" % self.max_repos
             return None
         br = branch or self.branches.get(slug) or self.default_branch
+        orig_br = br
         try:
             if not branch and slug not in self.branches and self.prefer_release:
                 rel = self.reader.fallback_branch(slug, br)
                 if rel and rel.startswith("release/"):
                     br = rel
                     self.branches[slug] = br
+                    if br != orig_br:
+                        self.branch_notes[slug] = "branch '%s' used instead of '%s'" % (br, orig_br)
             snap = fetch_snapshot(self.reader, slug, br, self.cfg, self.log)
             if not snap["files"] and not branch and slug not in self.branches:
                 alt = self.reader.fallback_branch(slug, br)
                 if alt:
                     br = alt
                     self.branches[slug] = br
+                    if br != orig_br:
+                        self.branch_notes[slug] = "branch '%s' used instead of '%s'" % (br, orig_br)
                     snap = fetch_snapshot(self.reader, slug, br, self.cfg, self.log)
             self.parsed[slug] = parse_repo(slug, br, self.env, snap, self.reg, self.cfg, self.log)
         except Exception as e:
@@ -248,7 +254,10 @@ class ChainBuilder:
             else:
                 paths += self._follow(c, node, pr, depth, stack + (key,))
         seen, uniq = set(), []
+        bnote = self.branch_notes.get(api)
         for p in paths:
+            if bnote and bnote not in p.flags:
+                p.flags.append(bnote)
             sig = (tuple((n.api, n.fkey, n.conn_in) for n in p.nodes), str(p.leaf), p.status)
             if sig not in seen:
                 seen.add(sig)
@@ -336,6 +345,6 @@ def assign_layers(apis):
     if k > 3:
         return {i: i + 1 for i in range(3)}, apis[3:]
     ls = [layer(a) for a in apis]
-    if all(ls) and all(ls[i] < ls[i + 1] for i in range(k - 1)):
+    if all(ls) and len(set(ls)) == k and (all(ls[i] < ls[i + 1] for i in range(k - 1)) or ls[0] == 2):
         return {i: ls[i] for i in range(k)}, []
     return {i: i + 1 for i in range(k)}, []
