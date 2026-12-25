@@ -38,6 +38,7 @@ class DiagramNode:
     repos: list = field(default_factory=list)
     flags: list = field(default_factory=list)
     others_names: list = field(default_factory=list)
+    triggers: list = field(default_factory=list)
     focused: bool = False
     dimmed: bool = False
 
@@ -49,6 +50,8 @@ class DiagramEdge:
     dst_key: tuple
     label: str
     kind: str = "main"          # main | notif
+    direction: str = "push"     # push | pull
+    reverse_arrow: bool = False
     color: str = "#0072B2"
     journey_ids: list = field(default_factory=list)
     excel_rows: list = field(default_factory=list)
@@ -169,12 +172,14 @@ def build_model(rows, switches, registry, cfg, log, env="", scope_desc="ALL",
             nd.focused = True
         return nd
 
-    def ensure_edge(src_key, dst_key, label, kind, r, extra_tip="", skip_lanes=False):
-        ekey = (src_key, dst_key, label, kind)
+    def ensure_edge(src_key, dst_key, label, kind, r, extra_tip="", skip_lanes=False,
+                    direction="push", reverse_arrow=False):
+        ekey = (src_key, dst_key, label, kind, direction)
         if ekey not in edges:
             edges[ekey] = DiagramEdge(
                 key=ekey, src_key=src_key, dst_key=dst_key, label=label,
-                kind=kind, color=j_colors[r["jid"]], skip_lanes=skip_lanes,
+                kind=kind, direction=direction, reverse_arrow=reverse_arrow,
+                color=j_colors[r["jid"]], skip_lanes=skip_lanes,
             )
             edge_order.append(ekey)
         ed = edges[ekey]
@@ -194,6 +199,14 @@ def build_model(rows, switches, registry, cfg, log, env="", scope_desc="ALL",
     show_biz = switches.get("business", True) and bool(cfg.get("diagram.show_business_user", True))
 
     for r in sorted_rows:
+        j_type = "pull" if str(r.get("journey_type", "push")).strip().lower() == "pull" else "push"
+        trig = str(r.get("trigger", "inbound") or "inbound").strip()
+
+        def _dir_lbl(lbl):
+            if j_type != "pull":
+                return lbl
+            return ("%s (pull)" % lbl) if lbl else "(pull)"
+
         biz_node = ensure_node("business", r["business"], r) if (show_biz and r["business"] != "NA") else None
         src_node = ensure_node("source", r["source"], r) if r["source"] != "NA" else None
         if src_node:
@@ -208,6 +221,8 @@ def build_model(rows, switches, registry, cfg, log, env="", scope_desc="ALL",
             if r[lane] != "NA":
                 true_lane = _true_api_lane(r[lane], lane)
                 nd = ensure_node(true_lane, r[lane], r)
+                if true_lane == "api2" and trig and trig.lower() != "inbound" and switches.get("trigger", True):
+                    _add_unique(nd.triggers, trig)
                 if switches.get("core%d" % idx, True):
                     _add_unique(nd.cores, r.get("core%d" % idx, "NA"))
                 if switches.get("sum%d" % idx, True):
@@ -226,13 +241,13 @@ def build_model(rows, switches, registry, cfg, log, env="", scope_desc="ALL",
 
         first_api = chain[0][1]
         if biz_node and src_node:
-            ensure_edge(biz_node.key, src_node.key, func_lbl, "main", r)
+            ensure_edge(biz_node.key, src_node.key, func_lbl, "main", r, direction=j_type)
         elif biz_node and not src_node:
-            ensure_edge(biz_node.key, first_api.key, func_lbl, "main", r)
+            ensure_edge(biz_node.key, first_api.key, func_lbl, "main", r, direction=j_type)
 
         if src_node:
             extra = r["func"] if (not biz_node and show_func and r["func"] != "NA") else ""
-            ensure_edge(src_node.key, first_api.key, src_lbl, "main", r, extra_tip=extra)
+            ensure_edge(src_node.key, first_api.key, _dir_lbl(src_lbl), "main", r, extra_tip=extra, direction=j_type)
 
         for i in range(len(chain) - 1):
             l1, n1 = chain[i]
@@ -250,12 +265,14 @@ def build_model(rows, switches, registry, cfg, log, env="", scope_desc="ALL",
                         lbl = r["conn23"]
                 elif r["conn12"] != "NA" and switches.get("conn12", True):
                     lbl = r["conn12"]
-            ensure_edge(n1.key, n2.key, lbl, "main", r, skip_lanes=skips)
+            rev = (j_type == "pull" and r["api1"] == "NA" and l1 == "api2" and l2 == "api3" and not dest_node)
+            ensure_edge(n1.key, n2.key, _dir_lbl(lbl), "main", r, skip_lanes=skips,
+                        direction=j_type, reverse_arrow=rev)
 
         if dest_node:
             last_api = chain[-1][1]
             dlbl = r["conn_dest"] if (switches.get("conn_dest", True) and r["conn_dest"] != "NA") else ""
-            ensure_edge(last_api.key, dest_node.key, dlbl, "main", r)
+            ensure_edge(last_api.key, dest_node.key, _dir_lbl(dlbl), "main", r, direction=j_type)
 
         # Notifications
         if switches.get("notif", True) and row_notifs.get(r["excel_row"]):
