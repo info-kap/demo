@@ -178,7 +178,80 @@ def run_tests():
     pages = j01_xml.findall("diagram")
     assert [p.get("name") for p in pages] == ["Architecture Diagram", "Process Diagram"], [p.get("name") for p in pages]
 
-    print("ALL 12 ACCEPTANCE TESTS PASSED")
+    # Test 10: Pull journey separate edge, (pull) label, legend, and direct PAPI->SAPI reverse arrow
+    wb3_path = tmp / "pull_diag.xlsx"
+    _make_wb(wb3_path, [
+        _base_row("J-PUSH-1", "Approved", **{
+            "Business/User": "OpsTeam", "Source Sys": "LegacyERP",
+            "Mule API 1": "ea-alpha-xapi", "Connection Type API1-API2": "HTTP-post: /items",
+            "Mule API 2": "pa-beta-papi", "Connection Type API2-API3": "HTTP-post: /items",
+            "Mule API 3": "sa-gamma-sapi", "Destination System": "WarehouseDB",
+            "Journey Type": "push", "Trigger": "inbound",
+        }),
+        _base_row("J-PULL-1", "Approved", **{
+            "Business/User": "OpsTeam", "Source Sys": "LegacyERP",
+            "Mule API 1": "ea-alpha-xapi", "Connection Type API1-API2": "HTTP-get: /items",
+            "Mule API 2": "pa-beta-papi", "Connection Type API2-API3": "HTTP-post: /items",
+            "Mule API 3": "sa-gamma-sapi", "Destination System": "WarehouseDB",
+            "Journey Type": "pull", "Trigger": "cron 0 0/15 * * * ?",
+        }),
+        _base_row("J-PULL-DIR", "Approved", **{
+            "Business/User": "NA", "Source Sys": "NA",
+            "Mule API 1": "NA", "Connection Type API1-API2": "NA",
+            "Mule API 2": "pa-beta-papi", "Connection Type API2-API3": "HTTP-get: /direct",
+            "Mule API 3": "sa-delta-sapi", "Destination System": "NA",
+            "Journey Type": "pull", "Trigger": "batch",
+        }),
+    ])
+    assert step2.main(["--input", str(wb3_path), "--mode", "integrated", "--yes"]) == 0
+    d4 = sorted((ROOT / "output" / "integrated").glob("MuleSoft-Architecture-Diagram-*.drawio"),
+                key=lambda p: p.stat().st_mtime)[-1]
+    t4 = ET.parse(d4).getroot()
+    objs4 = t4.findall(".//object")
+    pull_edges = [o for o in objs4 if "(pull)" in (o.get("label") or "")]
+    push_edges = [o for o in objs4 if o.get("label") == "/items (HTTP-post)" and "(pull)" not in (o.get("label") or "")]
+    assert pull_edges and push_edges, "Push and pull edges must stay separate"
+    assert any(o.get("id") == "legend_pull" for o in t4.findall(".//mxCell")), "Pull legend missing"
+    rev_cells = [c for o in objs4 if "/direct" in (o.get("label") or "") for c in o.findall(".//mxCell")]
+    assert any("startArrow=classic" in (c.get("style") or "") and "endArrow=none" in (c.get("style") or "")
+               for c in rev_cells), "Direct PAPI->SAPI pull must reverse arrow"
+    assert any(o.get("label") == "CRON" for o in objs4), "CRON badge missing on scheduled PAPI box"
+
+    # Test 12 (Part B.5): BATCH badge + tooltip from Trigger
+    wb_b_path = tmp / "batch_diag.xlsx"
+    _make_wb(wb_b_path, [
+        _base_row("J-BATCH", "Approved", **{
+            "Business/User": "OpsTeam", "Source Sys": "LegacyERP",
+            "Mule API 1": "NA", "Connection Type API1-API2": "NA",
+            "Mule API 2": "pa-batch-papi", "Connection Type API2-API3": "HTTP-post: /orders",
+            "Mule API 3": "sa-gamma-sapi", "Destination System": "WarehouseDB",
+            "Journey Type": "pull", "Trigger": "batch: ordersync, daily 02:00",
+        }),
+    ])
+    assert step2.main(["--input", str(wb_b_path), "--mode", "integrated", "--yes"]) == 0
+    d_b = sorted((ROOT / "output" / "integrated").glob("MuleSoft-Architecture-Diagram-*.drawio"),
+                 key=lambda p: p.stat().st_mtime)[-1]
+    tb = ET.parse(d_b).getroot()
+    objs_b = tb.findall(".//object")
+    assert any(o.get("label") == "BATCH" and "ordersync" in (o.get("tooltip") or "") for o in objs_b), "BATCH badge/tooltip missing"
+
+    # Test 11 (f): Legacy 28-column Excel (without Journey Type / Trigger) still reads with defaults
+    wb_old_path = tmp / "legacy28.xlsx"
+    wb_old = openpyxl.Workbook()
+    ws_old = wb_old.active
+    ws_old.title = "Mule Journey - Main"
+    old_hdrs = [h for h, _, _ in HEADERS[:28]]
+    old_tfs = [tf for _, tf, _ in HEADERS[:28]]
+    ws_old.append(old_tfs)
+    ws_old.append(old_hdrs)
+    r_old = _base_row("J-OLD", "Approved")
+    ws_old.append([r_old.get(h, "NA") for h in old_hdrs])
+    wb_old.save(wb_old_path)
+    from modules.diagram_input import read_diagram_input  # noqa: E402
+    old_rows, _, _ = read_diagram_input(wb_old_path, "Mule Journey - Main", ["Approved"], False, step2.logging.getLogger("t"))
+    assert len(old_rows) == 1 and old_rows[0]["journey_type"] == "push" and old_rows[0]["trigger"] == "inbound"
+
+    print("ALL 14 ACCEPTANCE TESTS PASSED")
 
 
 if __name__ == "__main__":
