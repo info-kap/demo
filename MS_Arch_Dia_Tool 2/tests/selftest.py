@@ -14,10 +14,10 @@ cfg = (ROOT / "property" / "main_config.yml").read_text(encoding="utf-8")
 cfg = re.sub(r"(?m)^repository_provider:\s*\S+", "repository_provider: local", cfg)
 tmp = Path(tempfile.mkdtemp()) / "test_config.yml"
 tmp.write_text(cfg, encoding="utf-8")
-before = set(glob.glob(str(ROOT / "output" / "excel" / "*.xlsx")))
+before = set(glob.glob(str(ROOT / "output" / "excel" / "Mule_Journeys-*.xlsx")))
 r = subprocess.run([sys.executable, str(ROOT / "main_script" / "step1_make_excel.py"), "--config", str(tmp), "--yes",
                     "--input", str(ROOT / "user_input" / "input.xlsx")], capture_output=True, text=True)
-new = sorted(set(glob.glob(str(ROOT / "output" / "excel" / "*.xlsx"))) - before)
+new = sorted(set(glob.glob(str(ROOT / "output" / "excel" / "Mule_Journeys-*.xlsx"))) - before)
 assert new, "no Excel written:\n" + r.stdout + r.stderr
 ws = openpyxl.load_workbook(new[-1])["Mule Journey - Main"]
 hdr = [c.value for c in ws[2]]
@@ -180,10 +180,10 @@ pull_cfg = re.sub(r"(?m)^(\s*)append_to_last_excel:\s*\S+", r"\1append_to_last_e
 pull_cfg = re.sub(r"(?m)^confirm_next_api:\s*\S+", "confirm_next_api: false", pull_cfg)
 pull_cfg_path = pull_dir / "cfg.yml"
 pull_cfg_path.write_text(pull_cfg, encoding="utf-8")
-before_pull = set(glob.glob(str(ROOT / "output" / "excel" / "*.xlsx")))
+before_pull = set(glob.glob(str(ROOT / "output" / "excel" / "Mule_Journeys-*.xlsx")))
 rp = subprocess.run([sys.executable, str(ROOT / "main_script" / "step1_make_excel.py"), "--config", str(pull_cfg_path), "--yes",
                      "--input", str(pull_in)], capture_output=True, text=True)
-new_pull = sorted(set(glob.glob(str(ROOT / "output" / "excel" / "*.xlsx"))) - before_pull)
+new_pull = sorted(set(glob.glob(str(ROOT / "output" / "excel" / "Mule_Journeys-*.xlsx"))) - before_pull)
 assert new_pull, "no pull Excel written:\n" + rp.stdout + rp.stderr
 ws_p = openpyxl.load_workbook(new_pull[-1])["Mule Journey - Main"]
 hdr_p = [c.value for c in ws_p[2]]
@@ -205,10 +205,10 @@ ws_in2.append(["Run*", "First API (repository name)*", "Branch", "Environment", 
 ws_in2.append([True, "pa-direct-papi", "main", "dev", ""])
 ws_in2.append([True, "pa-batch-papi", "main", "dev", ""])
 wb_in2.save(pull_in2)
-before_app = set(glob.glob(str(ROOT / "output" / "excel" / "*.xlsx")))
+before_app = set(glob.glob(str(ROOT / "output" / "excel" / "Mule_Journeys-*.xlsx")))
 ra = subprocess.run([sys.executable, str(ROOT / "main_script" / "step1_make_excel.py"), "--config", str(pull_cfg_path),
                      "--yes", "--append", "--input", str(pull_in2)], capture_output=True, text=True)
-new_app = sorted(set(glob.glob(str(ROOT / "output" / "excel" / "*.xlsx"))) - before_app)
+new_app = sorted(set(glob.glob(str(ROOT / "output" / "excel" / "Mule_Journeys-*.xlsx"))) - before_app)
 assert new_app, "no append Excel written:\n" + ra.stdout + ra.stderr
 wb_app = openpyxl.load_workbook(new_app[-1])
 ws_a = wb_app["Mule Journey - Main"]
