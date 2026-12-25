@@ -179,7 +179,7 @@ def run_tests():
     assert [p.get("name") for p in pages] == ["Architecture Diagram", "Process Diagram"], [p.get("name") for p in pages]
 
     # Test 10: Pull journey separate edge, (pull) label, legend, and direct PAPI->SAPI reverse arrow
-    wb3_path = tmp / "pull_diag.xlsx"
+    wb3_path = tmp_dir / "pull_diag.xlsx"
     _make_wb(wb3_path, [
         _base_row("J-PUSH-1", "Approved", **{
             "Business/User": "OpsTeam", "Source Sys": "LegacyERP",
@@ -218,7 +218,7 @@ def run_tests():
     assert any(o.get("label") == "CRON" for o in objs4), "CRON badge missing on scheduled PAPI box"
 
     # Test 12 (Part B.5): BATCH badge + tooltip from Trigger
-    wb_b_path = tmp / "batch_diag.xlsx"
+    wb_b_path = tmp_dir / "batch_diag.xlsx"
     _make_wb(wb_b_path, [
         _base_row("J-BATCH", "Approved", **{
             "Business/User": "OpsTeam", "Source Sys": "LegacyERP",
@@ -236,7 +236,7 @@ def run_tests():
     assert any(o.get("label") == "BATCH" and "ordersync" in (o.get("tooltip") or "") for o in objs_b), "BATCH badge/tooltip missing"
 
     # Test 11 (f): Legacy 28-column Excel (without Journey Type / Trigger) still reads with defaults
-    wb_old_path = tmp / "legacy28.xlsx"
+    wb_old_path = tmp_dir / "legacy28.xlsx"
     wb_old = openpyxl.Workbook()
     ws_old = wb_old.active
     ws_old.title = "Mule Journey - Main"
