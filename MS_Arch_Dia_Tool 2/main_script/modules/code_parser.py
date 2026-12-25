@@ -1,483 +1,742 @@
-#!/usr/bin/env python3
-"""Phase 1: read API repositories (Bitbucket) and write the journeys Excel.
-Usage:  python step1_make_excel.py [--input user_input/input.xlsx] [--env prod] [--yes] [--make-template]
-No AI runs here. Read-only access. Secrets never reach the Excel or the log."""
-import argparse
+"""Static analysis of one Mule 4 repository snapshot (read only, nothing is executed).
+
+Output: ParsedRepo with flows, outbound calls, entry functions (endpoints / schedulers /
+queue subscribers), batch jobs, unknown patterns and warnings.
+"""
+import json
 import re
-import sys
-import time
-from pathlib import Path
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from modules.anypoint_reader import AnypointReader                      # noqa: E402
-from modules.chain_builder import ChainBuilder, assign_layers            # noqa: E402
-from modules.code_parser import norm_path                                # noqa: E402
-from modules.config_loader import (ConfigError, check_python, find_placeholders,   # noqa: E402
-                                   load_config, load_credentials)
-from modules.excel_writer import (read_existing_workbook, read_input, write_clean_workbook,  # noqa: E402
-                                  write_input_template, write_workbook)
-from modules.http_client import HttpClient                               # noqa: E402
-from modules.registry import Registry                                    # noqa: E402
-from modules.repo_reader import make_reader                              # noqa: E402
-from modules.util import now_stamp, setup_logging                        # noqa: E402
+from . import yamlmini
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def title(tok):
-    return re.sub(r"[-_]+", " ", tok).strip().title()
+CORE_NS = "http://www.mulesoft.org/schema/mule/core"
+NS_DECL = re.compile(r'xmlns(?::([A-Za-z0-9_.-]+))?\s*=\s*"([^"]+)"')
+PH = re.compile(r"\$\{([^}]+)\}")
+APIKIT_FLOW = re.compile(r"^(get|post|put|patch|delete|head|options):(\\[^:]*)(?::([^:]+))?:([^:]+)$", re.I)
+ERR_TAGS = {"error-handler", "on-error-continue", "on-error-propagate"}
+C_FLOW = re.compile(r'<\s*(?:flow|sub-flow)\b[^>]*?\bname\s*=\s*"([^"]+)"')
+C_BATCH = re.compile(r'<\s*batch:job\b[^>]*?\b(?:jobName|name)\s*=\s*"([^"]+)"')
+C_TAG = re.compile(r"<\s*([A-Za-z][\w.-]*):([A-Za-z][\w.-]*)\b([^<>]*?)/?>")
+C_ATTR = re.compile(r'([\w:-]+)\s*=\s*"([^"]*)"')
+RFC_NAME = re.compile(r"^[A-Z][A-Z0-9]*_[A-Z0-9_]{3,}$")
+IDOC_NAME = re.compile(r"^[A-Z]{3,}\d{2}$")
+SKIP_LOCAL_SUFFIX = ("config", "connection")
 
 
-def code_candidates(pr, fn, ign=()):
-    if fn.kind == "scheduler":
-        return ["Scheduler"]
-    out = []
-    for f in pr.closure(fn.flow):
-        if any(p.search(f.name) for p in ign):      # logging helper flows say nothing about the source
-            continue
-        m = re.match(r"(?i)impl[-_](.+)", Path(f.file).stem)
-        if m and title(m.group(1)) not in out:
-            out.append(title(m.group(1)))
-    return out
+class ParseProblem(Exception):
+    pass
 
 
-def _source_abbr(source):
-    s = (source or "").strip()
-    if not s or s.lower() in ("unknown source", "na", "n/a"):
-        return "uns"
-    words = [re.sub(r"[^a-z0-9]", "", w.lower()) for w in re.split(r"[\s\-_]+", s)]
-    words = [w for w in words if w]
-    if not words:
-        return "uns"
-    if len(words) == 1:
-        return words[0][:6]
-    return "".join(w[:3] for w in words[:2])[:6]
-
-
-_STOP_FLOW_TOKENS = {
-    "xapi", "papi", "sapi", "impl", "main", "flow", "subflow", "config", "json",
-    "application", "post", "get", "put", "patch", "delete", "http", "https",
-    "rehlko", "prod", "pord", "dev", "qa", "int", "azure", "api",
+_DOW_NAMES = {
+    "0": "Sun", "1": "Mon", "2": "Tue", "3": "Wed", "4": "Thu", "5": "Fri", "6": "Sat", "7": "Sun",
+    "SUN": "Sun", "MON": "Mon", "TUE": "Tue", "WED": "Wed", "THU": "Thu", "FRI": "Fri", "SAT": "Sat",
 }
 
 
-def _app_business(app, api_name):
-    s = re.sub(r"[-_](?:prod|pord|qa|dev|int)$", "", (app or "").strip(), flags=re.I)
-    api_pat = re.escape(api_name or "").replace(r"\-", r"[-_]?")
-    if api_pat:
-        s = re.sub(r"^a*" + api_pat + r"[-_]*", "", s, flags=re.I)
-    s = re.sub(r"[-_]+", " ", s).strip()
-    return s.title() if s else ""
+def format_cron_plain(expr, tz=""):
+    """Convert 5/6/7-field cron expression to plain words. -> (text, unresolved)."""
+    s = (expr or "").strip()
+    if not s or s == "?" or "${" in s or "<SECURE:" in s:
+        return "time not resolved", True
+    parts = s.split()
+    if len(parts) == 5:
+        sec, mn, hr, dom, mon, dow = "0", parts[0], parts[1], parts[2], parts[3], parts[4]
+    elif len(parts) in (6, 7):
+        sec, mn, hr, dom, mon, dow = parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]
+    else:
+        return s + (" (%s)" % tz if tz else ""), False
+
+    plain = ""
+    if (mn.startswith(("*/", "0/")) and hr == "*" and dom in ("*", "?")):
+        plain = "every %s minutes" % mn.split("/", 1)[1]
+    elif (hr.startswith(("*/", "0/")) and mn in ("0", "00", "*") and dom in ("*", "?")):
+        plain = "every %s hours" % hr.split("/", 1)[1]
+    elif (sec.startswith(("*/", "0/")) and mn == "*"):
+        plain = "every %s seconds" % sec.split("/", 1)[1]
+    elif hr.isdigit() and mn.isdigit():
+        hhmm = "%02d:%02d" % (int(hr), int(mn))
+        if dom in ("*", "?") and mon == "*" and dow in ("*", "?"):
+            plain = "daily %s" % hhmm
+        elif dom in ("*", "?") and mon == "*" and dow not in ("*", "?"):
+            days = ",".join(_DOW_NAMES.get(d.strip().upper(), d.strip()) for d in dow.split(","))
+            plain = "weekly %s %s" % (days, hhmm)
+        elif dom.isdigit() and mon == "*" and dow in ("*", "?"):
+            plain = "monthly day %s %s" % (dom, hhmm)
+    if not plain:
+        plain = s
+    if tz:
+        plain += " (%s)" % tz
+    return plain, False
 
 
-def resolve_sources(pr, fn, apps, analytics, reg, ign=()):
-    cands = code_candidates(pr, fn, ign) or ["Unknown Source"]
-    api_words = set(re.split(r"[-_]", pr.name.lower())) | _STOP_FLOW_TOKENS
-    flow_tokens = {
-        t for f in pr.closure(fn.flow)
-        for t in re.split(r"[-_:\\/]+", f.name.lower())
-        if len(t) >= 4 and t not in api_words
-    }
-    out = []
-    for cand in cands:
-        cl = re.sub(r"[\s\-_]", "", cand.lower())
-        matched = []
-        for app in apps:
-            an = re.sub(r"[\s\-_]", "", app.lower())
-            ms, mb = reg.mapped_app(app)
-            if (cl in an and cl != "unknownsource") or (ms and re.sub(r"[\s\-_]", "", reg.canonical_system(ms).lower()) == cl) \
-                    or any(t in an for t in flow_tokens):
-                matched.append((app, ms, mb))
-        names = {m[0] for m in matched}
-        mon = any(r["app"] in names and norm_path(r["path"]) == norm_path(fn.path) for r in analytics)
-        source = next((m[1] for m in matched if m[1]), cand)
-        business = next((m[2] for m in matched if m[2]), "")
-        if not business:
-            ms2, mb2 = reg.mapped_app("%s %s" % (source, fn.pattern))
-            if ms2 and source == "Unknown Source":
-                source = ms2
-            business = mb2
-        if not business and matched:
-            business = _app_business(matched[0][0], pr.name)
-        canon_src = reg.canonical_system(source)
-        if not business:
-            business = canon_src if canon_src != "Unknown Source" else "Unknown Business"
-        score = (cand != "Unknown Source") + bool(matched) + mon
-        out.append({"source": canon_src, "business": business,
-                    "client": "; ".join(sorted(names)) or "Unknown", "cand": cand,
-                    "confidence": {3: "HIGH", 2: "MEDIUM", 1: "LOW"}.get(score, "NONE"),
-                    "ev_contract": bool(matched), "ev_monitor": mon})
+def safe_xml(text, limit=3_000_000):
+    if len(text) > limit:
+        raise ParseProblem("file too large")
+    if re.search(r"<!DOCTYPE|<!ENTITY", text, re.I):
+        raise ParseProblem("DOCTYPE/ENTITY is not allowed (refused for safety)")
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+    try:
+        return ET.fromstring(text, parser)
+    except ET.ParseError as e:
+        raise ParseProblem("XML error: %s" % e)
+
+
+def nsmap_of(text):
+    m = {}
+    for prefix, uri in NS_DECL.findall(text):
+        m.setdefault(uri, prefix or "")
+    return m
+
+
+def qkey(tag, nsmap):
+    if not isinstance(tag, str):
+        return None, "", ""
+    if tag.startswith("{"):
+        uri, local = tag[1:].split("}", 1)
+        prefix = nsmap.get(uri)
+        if prefix is None:
+            prefix = "" if uri == CORE_NS else uri.rstrip("/").split("/")[-1]
+        return (local if prefix == "" else "%s:%s" % (prefix, local)), prefix, local
+    return tag, "", tag
+
+
+def attrs_of(el):
+    return {k: v for k, v in el.attrib.items() if not k.startswith("{")}
+
+
+def norm_path(p):
+    p = str(p or "").split("?")[0].strip().lower()
+    p = re.sub(r"\{[^}]*\}|\([^)]*\)|#\[[^\]]*\]|\$\{[^}]*\}", "{}", p)
+    p = re.sub(r"/+", "/", p)
+    return "/" + p.strip("/") if p.strip("/") else "/"
+
+
+@dataclass
+class OutCall:
+    id: str
+    flow: str
+    file: str
+    element: str
+    system: str
+    status: str = "ACTIVE"            # ACTIVE | COMMENTED_OUT
+    config: str = ""
+    label: str = ""
+    method: str = ""
+    path: str = ""
+    host: str = ""
+    port: str = ""
+    protocol: str = ""
+    basepath: str = ""
+    queue: str = ""
+    target: str = ""
+    dynamic: bool = False
+    in_error: bool = False
+    notification: bool = False
+    heuristic: bool = False
+    pending: bool = False
+    unresolved: list = field(default_factory=list)
+
+
+@dataclass
+class Flow:
+    name: str
+    file: str
+    kind: str = "flow"                # flow | sub-flow | batch-job
+    sources: list = field(default_factory=list)
+    flow_refs: list = field(default_factory=list)
+    calls: list = field(default_factory=list)
+    commented: bool = False
+    apikit: bool = False
+    steps: list = field(default_factory=list)
+    cls: str = ""
+
+
+@dataclass
+class Function:
+    key: str
+    kind: str                         # http | scheduler | mq | other
+    method: str = ""
+    path: str = ""
+    flow: str = ""
+    schedule: str = ""
+    queue: str = ""
+    raw_schedule: str = ""
+    timezone: str = ""
+    schedule_unresolved: bool = False
+    batch_job: str = ""
+    batch_trigger: str = ""
+
+    @property
+    def pattern(self):
+        if self.kind == "http":
+            return "%s: %s" % (self.method.lower(), self.path)
+        if self.kind == "scheduler":
+            return "scheduler: %s" % (self.schedule or self.flow)
+        if self.kind == "mq":
+            return "subscribe: %s" % self.queue
+        return "trigger: %s" % self.flow
+
+    @property
+    def conn_label(self):
+        if self.kind == "http":
+            return "HTTP-%s: %s" % (self.method.lower(), self.path)
+        if self.kind == "scheduler":
+            return "Scheduler: %s" % (self.schedule or self.flow)
+        if self.kind == "mq":
+            return "MQ-subscriber: %s" % self.queue
+        return "Trigger: %s" % self.flow
+
+
+class Props:
+    def __init__(self, flat):
+        self.flat = flat
+
+    def resolve(self, s):
+        unresolved = []
+        s = "" if s is None else str(s)
+
+        def rep(m):
+            k = m.group(1).strip()
+            if k.startswith("secure::"):
+                unresolved.append(k)
+                return "<SECURE:%s>" % k[8:]
+            dflt = None
+            if ":" in k:
+                k, dflt = k.split(":", 1)
+            v = self.flat.get(k)
+            if v is not None:
+                return str(v)
+            if dflt is not None:
+                return dflt
+            unresolved.append(k)
+            return m.group(0)
+
+        for _ in range(3):
+            new = PH.sub(rep, s)
+            if new == s:
+                break
+            s = new
+        return s, unresolved
+
+
+class ParsedRepo:
+    def __init__(self, name, branch, env):
+        self.name, self.branch, self.env = name, branch, env
+        self.flows, self.calls, self.functions = {}, {}, []
+        self.globals = {}
+        self.warnings, self.unknown, self.batch_jobs, self.deps = [], [], [], []
+        self.runtime = {}
+        self.raml = []
+        self.listener_base = ""
+        self.autodiscovery_ids = []
+        self.registered_pending = []
+        self.default_error_handlers = []
+        self._closure = {}
+
+    # -- queries used by the chain builder ----------------------------------
+    def closure(self, flow_name):
+        if flow_name in self._closure:
+            return self._closure[flow_name]
+        seen, order, q = set(), [], [flow_name]
+        while q:
+            n = q.pop(0)
+            if n in seen or n not in self.flows:
+                continue
+            seen.add(n)
+            order.append(self.flows[n])
+            q += self.flows[n].flow_refs
+        self._closure[flow_name] = order
+        return order
+
+    def calls_in(self, func):
+        out, notifs = [], []
+        seen_ids = set()
+        for f in self.closure(func.flow):
+            for cid in f.calls:
+                c = self.calls[cid]
+                seen_ids.add(cid)
+                (notifs if c.notification else out).append(c)
+        if not notifs:
+            eh_roots = list(self.default_error_handlers)
+            if APIKIT_FLOW.match(func.flow or ""):
+                eh_roots += [f.name for f in self.flows.values() if f.apikit]
+            eh_roots += [f.name for f in self.flows.values() if f.kind == "error-handler"]
+            for er in eh_roots:
+                for f in self.closure(er):
+                    for cid in f.calls:
+                        if cid not in seen_ids:
+                            c = self.calls[cid]
+                            if c.notification:
+                                seen_ids.add(cid)
+                                notifs.append(c)
+        if not notifs:
+            for c in self.calls.values():
+                if c.notification and c.status == "ACTIVE":
+                    notifs.append(c)
+        if not notifs:
+            for gname, g in self.globals.items():
+                if g.get("key") == "http:request-config":
+                    host = str(g.get("resolved_host") or (g.get("attrs") or {}).get("host", ""))
+                    if re.search(r"(?i)notif", gname + " " + host):
+                        notifs.append(OutCall(
+                            "NOTIF_" + gname, "", g.get("file", ""), "http:request", "HTTP",
+                            host=host, config=gname, status="ACTIVE", in_error=True, notification=True,
+                        ))
+        return out, notifs
+
+    def function_commented(self, func):
+        f = self.flows.get(func.flow)
+        return bool(f and f.commented)
+
+
+class _Parser:
+    def __init__(self, repo, registry, props, log):
+        self.r, self.reg, self.props, self.log = repo, registry, props, log
+        self.n = 0
+
+    def res(self, s):
+        return self.props.resolve(s)
+
+    def new_id(self):
+        self.n += 1
+        return "OC%03d" % self.n
+
+    # -- globals -------------------------------------------------------------
+    def collect_globals(self, root, nsmap, fname):
+        for el in root:
+            key, prefix, local = qkey(el.tag, nsmap)
+            if key == "configuration" and el.attrib.get("defaultErrorHandler-ref"):
+                ref = self.res(el.attrib["defaultErrorHandler-ref"])[0]
+                if ref and ref not in self.r.default_error_handlers:
+                    self.r.default_error_handlers.append(ref)
+            if not key or key in ("flow", "sub-flow", "batch:job", "error-handler") or "name" not in el.attrib:
+                continue
+            merged = dict(attrs_of(el))
+            for d in el.iter():
+                if d is not el and isinstance(d.tag, str):
+                    for k, v in attrs_of(d).items():
+                        merged.setdefault(k, v)
+            self.r.globals[el.attrib["name"]] = {
+                "key": key, "attrs": merged, "file": fname,
+                "resolved_host": self.res(merged.get("host", ""))[0],
+            }
+            if key == "http:listener-config" and not self.r.listener_base:
+                self.r.listener_base = self.res(merged.get("basePath", ""))[0]
+            for k, v in merged.items():
+                if re.search(r"(?i)api.?id|autodiscovery", k) and re.fullmatch(r"\d{4,}", str(v)):
+                    self.r.autodiscovery_ids.append(str(v))
+
+    # -- calls ---------------------------------------------------------------
+    def make_call(self, key, prefix, local, ent, a, desc_vals, flow, fname, status, in_err):
+        res = self.res
+        cfgname, unres = res(a.get("config-ref", ""))
+        cfg = self.r.globals.get(cfgname, {}).get("attrs", {})
+        c = OutCall(self.new_id(), flow, fname, key, ent["system"], status=status, config=cfgname,
+                    in_error=in_err, pending=(ent["status"] == "pending"))
+        if key == "http:request":
+            method, u1 = res(a.get("method", "GET"))
+            path, u2 = res(a.get("path", ""))
+            url, u3 = res(a.get("url", ""))
+            host, u4 = res(cfg.get("host", ""))
+            port, _ = res(cfg.get("port", ""))
+            proto, _ = res(cfg.get("protocol", "HTTPS"))
+            base, _ = res(cfg.get("basePath", ""))
+            if url:
+                m = re.match(r"^(\w+)://([^/:]+)(?::(\d+))?(/.*)?$", url)
+                if m:
+                    proto, host, port = m.group(1), m.group(2), m.group(3) or port
+                    path, base = (m.group(4) or ""), ""
+            c.method, c.path, c.host, c.port, c.protocol, c.basepath = \
+                method.upper(), path, host, port, proto.upper(), base
+            c.dynamic = any("#[" in a.get(k, "") for k in ("method", "path", "url"))
+            c.label = "HTTP-%s: %s" % (c.method.lower(), path or "/")
+            c.target = "%s://%s%s%s%s" % (proto.lower(), host, (":" + port) if port else "", base, path)
+            unres = unres + u1 + u2 + u3 + u4
+        else:
+            vals, kind = [], None
+            for k in ent["id_attrs"]:
+                if a.get(k):
+                    vals.append(res(a[k])[0])
+            if ent["system"] == "SAP":
+                if not vals:                       # attribute names not confirmed -> look for typical names
+                    rfc = next((v for v in desc_vals if RFC_NAME.match(v)), None)
+                    idoc = next((v for v in desc_vals if IDOC_NAME.match(v)), None)
+                    if rfc or idoc:
+                        vals, c.heuristic = [rfc or idoc], True
+                kind = "IDoc" if (vals and IDOC_NAME.match(vals[0])) or "idoc" in local.lower() else "RFC"
+                c.label = "%s: %s" % (kind, " ".join(vals) or "UNRESOLVED")
+            elif ent["system"] == "MQ":
+                c.queue = vals[0] if vals else ""
+                c.label = "MQ-%s: %s" % (local, c.queue or "UNRESOLVED")
+            else:
+                c.label = "%s-%s%s" % (ent["system"], local, (": " + " ".join(vals)) if vals else "")
+            c.dynamic = any("#[" in a.get(k, "") for k in ent["id_attrs"])
+            c.host = res(cfg.get("host") or cfg.get("ashost") or cfg.get("url") or "")[0]
+            c.path = vals[0] if vals else ""
+            if ent["system"] == "SAP" and not vals:
+                unres.append("sap operation")
+        c.unresolved = [u for u in unres if u]
+        c.notification = (ent["system"] == "EMAIL" or
+                          bool(re.search(r"(?i)notif", " ".join([cfgname, c.host, c.queue]))))
+        self.r.calls[c.id] = c
+        return c
+
+    def scan_comment(self, text, flow, fname, in_err):
+        names = C_FLOW.findall(text) + C_BATCH.findall(text)
+        target = flow
+        for nm in names:
+            if nm not in self.r.flows:
+                self.r.flows[nm] = Flow(nm, fname, commented=True, cls="COMMENTED_OUT")
+            target = self.r.flows[nm]
+        for prefix, local, attr_str in C_TAG.findall(text):
+            ent = self.reg.lookup(prefix, local)
+            if not ent or ent["kind"] != "outbound" or local.endswith(SKIP_LOCAL_SUFFIX):
+                continue
+            a = dict(C_ATTR.findall(attr_str))
+            if target is None:
+                target = self.r.flows.setdefault("(commented code in %s)" % fname,
+                                                 Flow("(commented code in %s)" % fname, fname, commented=True, cls="COMMENTED_OUT"))
+            c = self.make_call("%s:%s" % (prefix, local), prefix, local, ent, a, list(a.values()),
+                               target.name, fname, "COMMENTED_OUT", in_err)
+            target.calls.append(c.id)
+
+    # -- flows ---------------------------------------------------------------
+    def walk(self, el, flow, nsmap, fname, in_err):
+        for ch in el:
+            if not isinstance(ch.tag, str):
+                self.scan_comment(ch.text or "", flow, fname, in_err)
+                continue
+            key, prefix, local = qkey(ch.tag, nsmap)
+            err = in_err or key in ERR_TAGS
+            if key == "apikit:router":
+                flow.apikit = True
+            if key in ("flow-ref", "batch:execute"):
+                nm = self.res(ch.get("name") or ch.get("jobName") or ch.get("job-ref") or "")[0]
+                if nm:
+                    flow.flow_refs.append(nm)
+                continue
+            if key == "error-handler" and ch.get("ref"):
+                nm = self.res(ch.get("ref") or "")[0]
+                if nm:
+                    flow.flow_refs.append(nm)
+                continue
+            ent = self.reg.lookup(prefix, local)
+            if ent is None and prefix:
+                cls = self.reg.prefix_class(prefix)
+                if cls == "live_only":
+                    ent = self.reg.register_pending(prefix)
+                    if prefix not in self.r.registered_pending:
+                        self.r.registered_pending.append(prefix)
+                elif cls == "unknown":
+                    k = (prefix, key, fname)
+                    if not any((u["prefix"], u["element"], u["file"]) == k for u in self.r.unknown):
+                        self.r.unknown.append({"prefix": prefix, "element": key, "file": fname,
+                                               "flow": flow.name, "snippet": "<%s %s>" % (
+                                                   key, " ".join('%s="%s"' % (a, v[:40]) for a, v in list(attrs_of(ch).items())[:4]))})
+            if ent and ent["kind"] == "outbound" and not local.endswith(SKIP_LOCAL_SUFFIX) \
+                    and not re.search(r"listener|subscriber|^on-", local):
+                desc = [v for d in ch.iter() if isinstance(d.tag, str) for v in attrs_of(d).values()]
+                c = self.make_call(key, prefix, local, ent, attrs_of(ch), desc, flow.name, fname, "ACTIVE", err)
+                flow.calls.append(c.id)
+                continue
+            self.walk(ch, flow, nsmap, fname, err)
+
+    def _schedule_info(self, el, nsmap):
+        for d in el.iter():
+            k, _, local = qkey(d.tag, nsmap)
+            a = attrs_of(d) if k else {}
+            if local == "fixed-frequency":
+                freq, u1 = self.res(a.get("frequency", "?"))
+                unit, u2 = self.res(a.get("timeUnit", "MILLISECONDS"))
+                tz, _ = self.res(a.get("timeZone", ""))
+                raw = "every %s %s" % (freq, unit.lower())
+                if u1 or u2 or not freq or freq == "?" or "${" in freq:
+                    return "time not resolved", raw, tz, True
+                uword = unit.lower()
+                if freq == "1" and uword.endswith("s"):
+                    uword = uword[:-1]
+                plain = "every %s %s%s" % (freq, uword, " (%s)" % tz if tz else "")
+                return plain, raw, tz, False
+            if local == "cron":
+                expr, u1 = self.res(a.get("expression", "?"))
+                tz, _ = self.res(a.get("timeZone", ""))
+                plain, unres = format_cron_plain(expr, tz)
+                if u1 or unres:
+                    return "cron: time not resolved", expr, tz, True
+                return "cron: " + plain, expr, tz, False
+        return "", "", "", False
+
+    def schedule_text(self, el, nsmap):
+        return self._schedule_info(el, nsmap)[0]
+
+    def parse_flows(self, root, nsmap, fname):
+        for el in root:
+            if not isinstance(el.tag, str):
+                self.scan_comment(el.text or "", None, fname, False)
+                continue
+            key, prefix, local = qkey(el.tag, nsmap)
+            if key not in ("flow", "sub-flow", "batch:job", "error-handler"):
+                continue
+            nm = el.get("name") or el.get("jobName") or ""
+            if not nm:
+                continue
+            kind = "batch-job" if key == "batch:job" else key
+            f = Flow(nm, fname, kind=kind)
+            if key == "batch:job":
+                steps = []
+                for s in el.iter():
+                    sk = qkey(s.tag, nsmap)[0]
+                    if sk in ("batch:step", "batch:aggregator"):
+                        sn = s.get("name") or s.get("doc:name") or sk.split(":")[-1]
+                        steps.append({"kind": "aggregator" if sk == "batch:aggregator" else "step", "name": sn})
+                f.steps = steps
+            if nm in self.r.flows and not self.r.flows[nm].commented:
+                self.r.warnings.append("duplicate flow name '%s' in %s" % (nm, fname))
+            self.r.flows[nm] = f
+            for ch in el:
+                if not isinstance(ch.tag, str):
+                    continue
+                k2, p2, l2 = qkey(ch.tag, nsmap)
+                ent = self.reg.lookup(p2, l2)
+                src_like = bool(re.search(r"listener|subscriber|^on-|scheduler", l2))
+                if (ent and ent["kind"] == "source") or (ent and ent["status"] == "pending" and src_like):
+                    a = attrs_of(ch)
+                    cfgname = self.res(a.get("config-ref", ""))[0]
+                    sched_info = self._schedule_info(ch, nsmap) if l2 == "scheduler" else ("", "", "", False)
+                    s = {"key": k2, "system": ent["system"], "config": cfgname,
+                         "path": self.res(a.get("path", ""))[0],
+                         "methods": self.res(a.get("allowedMethods", a.get("allowed-methods", "")))[0],
+                         "queue": self.res(a.get("destination", ""))[0],
+                         "schedule": sched_info[0],
+                         "raw_schedule": sched_info[1],
+                         "timezone": sched_info[2],
+                         "schedule_unresolved": sched_info[3]}
+                    f.sources.append(s)
+            self.walk(el, f, nsmap, fname, key == "error-handler")
+
+
+def build_props(files, env, suffix_map):
+    tokens_env = set(suffix_map.get(env, []))
+    tokens_all = {t for v in suffix_map.values() for t in v}
+    common, specific, warns = {}, {}, []
+    for path in sorted(files):
+        low = path.lower()
+        if not low.endswith((".yaml", ".yml", ".properties")) or "/api/" in "/" + low:
+            continue
+        if not low.startswith("src/main/resources"):
+            continue
+        stem = low.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        toks = set(re.split(r"[^a-z0-9]+", stem))
+        try:
+            flat = (yamlmini.flatten(yamlmini.loads(files[path])) if not low.endswith(".properties")
+                    else yamlmini.parse_properties(files[path]))
+        except yamlmini.YamlMiniError as e:
+            warns.append("config file %s could not be read (%s)" % (path, e))
+            continue
+        if toks & tokens_env:
+            specific.update(flat)
+        elif toks & tokens_all:
+            continue
+        else:
+            common.update(flat)
+    common.update(specific)
+    return common, warns
+
+
+def raml_endpoints(text):
+    out, stack = [], []
+    for raw in text.splitlines():
+        m = re.match(r"^(\s*)(/[^\s:]*)\s*:\s*$", raw)
+        if m:
+            ind = len(m.group(1))
+            while stack and stack[-1][0] >= ind:
+                stack.pop()
+            stack.append((ind, m.group(2)))
+            continue
+        m = re.match(r"^(\s+)(get|post|put|patch|delete)\s*:", raw, re.I)
+        if m and stack:
+            ind = len(m.group(1))
+            path = "".join(p for i, p in stack if i < ind)
+            out.append((m.group(2).upper(), path))
     return out
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Phase 1: repositories -> journeys Excel")
-    ap.add_argument("--input")
-    ap.add_argument("--config")
-    ap.add_argument("--env")
-    ap.add_argument("--yes", action="store_true", help="never ask questions on the console")
-    ap.add_argument("--make-template", action="store_true", help="create user_input/input.xlsx and stop")
-    ap.add_argument("--append", action=argparse.BooleanOptionalAction, default=None,
-                    help="merge with newest Excel (--append) or write fresh (--no-append), overriding main_config.yml")
-    args = ap.parse_args()
-    try:
-        check_python()
-        cfg = load_config(ROOT, args.config)
-    except ConfigError as e:
-        print("ERROR:", e)
-        return 2
-    log, logpath = setup_logging(cfg.path("log_folder", "log"), cfg.get("logging.level", "INFO"))
-    inp = Path(args.input) if args.input else ROOT / "user_input" / "input.xlsx"
-    if args.make_template:
-        write_input_template(inp)
-        log.info("Template written: %s", inp)
-        return 0
-    started = time.time()
-    try:
-        src_mode = str(cfg.get("anypoint.consumer_source", "both")).lower()
-        need = [p for p in find_placeholders(cfg.data) if not (src_mode == "none" and p.startswith("anypoint."))]
-        if need:
-            raise ConfigError("These settings still read <<FILL_ME>>: " + ", ".join(need))
-        if not inp.is_file():
-            raise ConfigError("Input Excel not found: %s (run with --make-template)" % inp)
-        creds = load_credentials(cfg, log)
-        http = HttpClient(cfg.data["connection"], creds, log)
-        reader = make_reader(cfg, http, creds, log)
-        reg = Registry(ROOT / "property", bool(cfg.get("auto_register_connectors", True)), log)
-        anyp = None
-        if src_mode != "none":
-            a = AnypointReader(cfg, http, creds, log)
-            if a.available():
-                anyp = a
-            else:
-                log.warning("Anypoint credentials are missing: consumers will show 'Unknown'.")
-        rows_in = [r for r in read_input(inp) if r["run"]]
-        if not rows_in:
-            raise ConfigError("No row in the input Excel has Run = TRUE.")
-    except (ConfigError, ValueError, OSError) as e:
-        log.error("%s", e)
-        return 2
+def parse_repo(name, branch, env, snapshot, registry, cfg, log):
+    files = snapshot["files"]
+    repo = ParsedRepo(name, branch, env)
+    repo.warnings += list(snapshot.get("notes", []))
+    suffix_map = cfg.get("environments.file_suffixes", {"prod": ["prd", "prod"], "qa": ["qa", "int"], "dev": ["dev"]})
+    flat, warns = build_props(files, env, suffix_map)
+    repo.warnings += warns
+    props = Props(flat)
+    parser = _Parser(repo, registry, props, log)
 
-    builders, data = {}, {"rows": [], "details": [], "apps": [], "batch": [], "unknown": [],
-                          "autosel": [], "summary": []}
-    results, counters, summ_cache = [], {}, {}
-    wait_cfg = cfg.get("confirm_next_api", True) and not args.yes
-    ign = [re.compile(x, re.I) for x in (cfg.get("ignore_call_patterns", ["logger"]) or [])]
-    disabled_skipped = 0
-
-    for r in rows_in:
-        env = r["env"] or args.env or str(cfg.get("environments.default", "prod"))
+    # runtime facts
+    try:
+        art = json.loads(files.get("mule-artifact.json", "{}") or "{}")
+        repo.runtime["min_mule"] = art.get("minMuleVersion", "")
+    except ValueError:
+        repo.warnings.append("mule-artifact.json is not valid JSON")
+    if "pom.xml" in files:
         try:
-            b = builders.get(env) or builders.setdefault(env, ChainBuilder(cfg, reader, reg, log, env, bool(wait_cfg)))
-            slug = r["override"] or r["api"]
-            if slug not in b.slugs:
-                near = [s for s in b.slugs if r["api"].lower() in s.lower()][:5]
-                raise RuntimeError("repository '%s' not found in project (similar: %s)" % (slug, near or "none"))
-            if r["override"]:
-                b.autosel.append({"from_api": "(input)", "call": "first API", "host": r["api"], "chosen": slug,
-                                  "reason": "Repo Override column", "how": "override"})
-            b.branches[slug] = r["branch"] or b.default_branch
-            pr = b.get(slug)
-            if pr is None:
-                raise RuntimeError(b.failed.get(slug, "repository could not be read"))
-            apps, note = [], "Anypoint not used"
-            analytics = []
-            if anyp and src_mode in ("contracts", "both"):
-                apps, note = anyp.consumers(slug, env, pr.autodiscovery_ids)
-            if anyp and src_mode in ("analytics", "both"):
-                analytics, n2 = anyp.analytics(slug, env, cfg.get("anypoint.lookback_days", 30))
-                note = (note + " | " + n2).strip(" |")
-            if not pr.functions:
-                raise RuntimeError("no endpoint, scheduler or subscriber found in %s" % slug)
+            pom = safe_xml(files["pom.xml"])
+            for el in pom.iter():
+                t = el.tag.split("}")[-1] if isinstance(el.tag, str) else ""
+                if t in ("app.runtime", "mule.version", "app.runtime.version") and el.text:
+                    repo.runtime["runtime"] = el.text.strip()
+                if t == "dependency":
+                    g = {c.tag.split("}")[-1]: (c.text or "").strip() for c in el if isinstance(c.tag, str)}
+                    repo.deps.append("%s:%s:%s" % (g.get("groupId", ""), g.get("artifactId", ""), g.get("version", "")))
+        except ParseProblem as e:
+            repo.warnings.append("pom.xml: %s" % e)
 
-            def summary_for(api):
-                if api in summ_cache:
-                    return summ_cache[api]
-                p2 = b.parsed.get(api)
-                if p2 is None or not cfg.get("compute_function_summary", True):
-                    txt = ("n/a", "")
-                else:
-                    st = [b.function_status(api, f) for f in p2.functions]
-                    lines = []
-                    for f in p2.functions:
-                        cs = sorted({c.label for c in p2.calls_in(f)[0] if c.status == "ACTIVE"})
-                        lines.append("\u2022 %s \u2192 %s" % (f.pattern, ", ".join(cs[:3]) or "no outbound call"))
-                    mx = int(cfg.get("core_functionality_max_lines", 5))
-                    more = "\n\u2022 +%d more (see Functionality Details)" % (len(lines) - mx) if len(lines) > mx else ""
-                    txt = ("LIVE %d / NOT LIVE %d / DISABLED %d of %d%s" % (
-                        st.count("LIVE"), st.count("ACTIVE_NOT_LIVE"), st.count("DISABLED"), len(st),
-                        (" + %d batch job(s)" % len(p2.batch_jobs)) if p2.batch_jobs else ""),
-                        "\n".join(lines[:mx]) + more)
-                summ_cache[api] = txt
-                return txt
-
-            made = 0
-
-            def _is_fetch_path(p):
-                if not p.leaf:
-                    return False
-                conn = (p.leaf.get("conn") or "").lower()
-                return conn.startswith(("http-get", "sap", "db", "sftp", "ftp", "soap"))
-
-            def _emit_row(fn, source, conn_src, business, client, confidence,
-                          journey_type, trigger, node_groups, dest_leaf):
-                nonlocal made
-                counters["_total"] = counters.get("_total", 0) + 1
-                made += 1
-                dest_sys = dest_leaf["system"] if dest_leaf else ""
-                dest_abbr = _source_abbr(dest_sys) if dest_sys else "na"
-                seen_apis = []
-                for nodes in node_groups:
-                    for n in nodes:
-                        if n.api not in seen_apis:
-                            seen_apis.append(n.api)
-                row = {"jid": "%s-%s-%s-%02d" % (_source_abbr(source), slug, dest_abbr, counters["_total"]),
-                       "func": fn.pattern,
-                       "business": business, "source": source, "conn_src": conn_src,
-                       "client": client, "confidence": confidence, "env": env,
-                       "repos": "; ".join("%s@%s" % (a, b.parsed[a].branch) for a in seen_apis if a in b.parsed),
-                       "journey_type": journey_type, "trigger": trigger,
-                       "status": "", "animate": "FALSE", "focus": "FALSE"}
-                all_overflow = []
-                for nodes in node_groups:
-                    apis = [n.api for n in nodes]
-                    layers, ov = assign_layers(apis)
-                    all_overflow.extend(ov)
-                    for i, n in enumerate(nodes):
-                        L = layers.get(i)
-                        if not L:
-                            continue
-                        row["api%d" % L] = n.api
-                        row["sum%d" % L], row["core%d" % L] = summary_for(n.api)
-                        if i >= 1 and L == 2 and not row.get("conn12"):
-                            row["conn12"] = n.conn_in
-                        elif i >= 1 and L == 1 and not row.get("conn12"):
-                            row["conn12"] = n.conn_in
-                        elif i >= 1 and L == 3:
-                            row["conn23"] = n.conn_in
-                        if n.notifs and not row.get("notif"):
-                            row["notif"], row["notif_from"] = " / ".join(n.notifs), "API %d" % L
-                if dest_leaf:
-                    row["dest"], row["conn_dest"] = dest_leaf["system"], dest_leaf["conn"]
-                return row, all_overflow
-
-            def _append_row(row, status, raw_flags, s, overflow):
-                fl = list(raw_flags)
-                if overflow:
-                    fl.append("chain longer than 3 APIs; not shown: " + ", ".join(dict.fromkeys(overflow)))
-                if s["confidence"] in ("LOW", "NONE"):
-                    fl.append("source '%s' is a guess from code names (%s)" % (s["cand"], s["confidence"]))
-                if note and "Unknown" in s["client"]:
-                    fl.append(note)
-                row["flags"] = "\n".join(dict.fromkeys(fl))
-                row["flags"] = ("[%s] " % status + row["flags"]).strip()
-                data["rows"].append(row)
-
-            is_papi = ("papi" in slug.lower()) or slug.lower().startswith("pa-")
-            for fn in pr.functions:
-                paths = b.walk(slug, fn)
-                srcs = resolve_sources(pr, fn, apps, analytics, reg, ign)
-                active_paths = []
-                for p in paths:
-                    if p.status == "DISABLED":          # commented-out code is listed on 'Functionality Details' only
-                        disabled_skipped += 1
-                        continue
-                    active_paths.append(p)
-
-                trig = (fn.batch_trigger or fn.schedule or "batch") if fn.kind == "scheduler" else "inbound"
-                extra_sched_flags = []
-                if fn.kind == "scheduler":
-                    if getattr(fn, "schedule_unresolved", False):
-                        extra_sched_flags.append("schedule time not resolved: %s" % (getattr(fn, "raw_schedule", "") or fn.flow))
-                    if anyp:
-                        sf = anyp.scheduler_check(slug, env, getattr(fn, "raw_schedule", "") or trig)
-                        if sf:
-                            extra_sched_flags.append(sf)
-                fetch_paths = [p for p in active_paths if _is_fetch_path(p)] if (is_papi and fn.kind == "scheduler") else []
-                send_paths = [p for p in active_paths if not _is_fetch_path(p)] if fetch_paths else []
-
-                if fetch_paths:
-                    if send_paths:
-                        for fp in fetch_paths:
-                            for sp in send_paths:
-                                for s in srcs:
-                                    row, ov = _emit_row(
-                                        fn, fp.leaf["system"], fp.leaf["conn"],
-                                        s["business"], s["client"], s["confidence"],
-                                        "pull", trig, [fp.nodes, sp.nodes], sp.leaf,
-                                    )
-                                    st = fp.status if fp.status == sp.status else ("%s/%s" % (fp.status, sp.status))
-                                    _append_row(row, st, fp.flags + sp.flags + extra_sched_flags, s, ov)
-                    else:
-                        for fp in fetch_paths:
-                            for s in srcs:
-                                row, ov = _emit_row(
-                                    fn, fp.leaf["system"], fp.leaf["conn"],
-                                    s["business"], s["client"], s["confidence"],
-                                    "pull", trig, [fp.nodes], None,
-                                )
-                                _append_row(row, fp.status, fp.flags + extra_sched_flags, s, ov)
-                    continue
-
-                for p in active_paths:
-                    for s in srcs:
-                        row, ov = _emit_row(
-                            fn, s["source"], fn.conn_label,
-                            s["business"], s["client"], s["confidence"],
-                            "push", trig, [p.nodes], p.leaf,
-                        )
-                        _append_row(row, p.status, p.flags + extra_sched_flags, s, ov)
-            for app in apps:
-                hit = [s for fn in pr.functions for s in resolve_sources(pr, fn, [app], analytics, reg, ign)
-                       if s["ev_contract"]]
-                data["apps"].append([slug, app, "yes", "yes" if any(x["app"] == app for x in analytics) else "no",
-                                     ", ".join(sorted({h["cand"] for h in hit})) or "none",
-                                     hit[0]["source"] if hit else "Unknown", hit[0]["business"] if hit else "Unknown Business",
-                                     hit[0]["confidence"] if hit else "NONE"])
-            results.append((r["row"], slug, "OK" if made else "NO JOURNEY", "%d journey row(s). %s" % (made, note)))
-        except Exception as e:                         # one bad row never stops the others
-            log.error("Input row %s failed: %s", r["row"], e)
-            results.append((r["row"], r["api"], "FAILED", str(e)))
-
-    for b in builders.values():
-        data["autosel"] += [[x["from_api"], x["call"], x["host"], x["chosen"], x["reason"], x["how"]] for x in b.autosel]
-        for api, pr in list(b.parsed.items()):
-            for fn in pr.functions:
-                calls = pr.calls_in(fn)[0]
-                data["details"].append([api, fn.pattern, fn.flow or "UNRESOLVED", b.function_status(api, fn),
-                                        "%s \u2192 %s" % (fn.pattern, ", ".join(sorted({c.label for c in calls})) or "no outbound call"),
-                                        "\n".join(sorted({"%s [%s]" % (c.label, c.status) for c in calls})),
-                                        pr.flows[fn.flow].file if fn.flow in pr.flows else ""])
-            for f in pr.flows.values():
-                if f.cls in ("ACTIVE_UNREACHABLE", "COMMENTED_OUT"):
-                    data["details"].append([api, "(flow)", f.name, f.cls, "", "", f.file])
-            for j in pr.batch_jobs:
-                running = ", ".join(j["triggers"]) or "UNRESOLVED"
-                dests = ", ".join(sorted({b.leaf_system(c) for c in j["calls"]})) or "NA"
-                src_sys = "scheduler" if not j.get("trigger_not_found") else "NA"
-                link = "%s | %s" % (api, running)
-                steps = j["steps"] or [{"kind": "job", "name": "(no steps)"}]
-                for st in steps:
-                    sname = st["name"] if isinstance(st, dict) else str(st)
-                    skind = st["kind"] if isinstance(st, dict) else "step"
-                    data["batch"].append([
-                        api, j["job"], sname, skind, running,
-                        j.get("plain_schedule", ""), j.get("raw_cron", ""),
-                        j.get("timezone", ""), src_sys, dests, link,
-                    ])
-            for u in pr.unknown:
-                data["unknown"].append([api, u["prefix"], u["element"], u["file"], u["flow"], u["snippet"],
-                                        "Add to property/connectors_verified.txt (or ask for help) and run again"])
-        for api, why in b.failed.items():
-            data["details"].append([api, "(repository)", "", "NOT ANALYSED", why, "", ""])
-    s = data["summary"]
-    s += [["Run finished (seconds)", "%.0f" % (time.time() - started)], ["Log file", str(logpath)],
-          ["Provider / project", "%s / %s" % (cfg.get("repository_provider"), cfg.get("bitbucket.project_key"))],
-          ["Journey rows written", str(len(data["rows"]))],
-          ["Commented-out paths not written as journeys", str(disabled_skipped)]]
-    s += [["Input row %s (%s)" % (a, b_), "%s - %s" % (c, d)] for a, b_, c, d in results]
-    for env, b in builders.items():
-        s.append(["Repositories analysed (%s)" % env, ", ".join(sorted(b.parsed)) or "none"])
-        for api, pr in list(b.parsed.items()):
-            for w in pr.warnings[:10]:
-                s.append(["Warning %s" % api, w])
-            if pr.registered_pending:
-                s.append(["Connector prefixes added as 'pending'", ", ".join(pr.registered_pending)])
-    if anyp and anyp.problems:
-        s += [["Anypoint problem", p] for p in anyp.problems[:10]]
-    out = ROOT / "output" / "excel"
-    out.mkdir(parents=True, exist_ok=True)
-    append_mode = bool(cfg.get("excel.append_to_last_excel", False)) if args.append is None else args.append
-    if append_mode:
-        prev_files = sorted(out.glob("Mule_Journeys-*.xlsx"), key=lambda p: p.stat().st_mtime, reverse=True)
-        if prev_files:
+    # Mule XML: pass A globals, pass B flows
+    trees = []
+    for path in sorted(files):
+        if path.lower().startswith("src/main/mule/") and path.lower().endswith(".xml"):
             try:
-                prev = read_existing_workbook(str(prev_files[0]))
-                clean_files = sorted(out.glob("Mule_Journeys_Clean-*.xlsx"), key=lambda p: p.stat().st_mtime, reverse=True)
-                clean_by_jid = {}
-                if clean_files and clean_files[0].stat().st_mtime >= prev_files[0].stat().st_mtime:
-                    try:
-                        c_prev = read_existing_workbook(str(clean_files[0]))
-                        clean_by_jid = {r.get("jid", ""): r for r in c_prev["rows"] if r.get("jid")}
-                    except Exception:
-                        pass
-                ok_slugs = {slug for _, slug, st, _ in results if st == "OK"}
-                touched = ok_slugs | {api for b in builders.values() for api in b.parsed}
-                old_by_jid = {r.get("jid", ""): r for r in prev["rows"] if r.get("jid")}
-                for jid, cr in clean_by_jid.items():
-                    if jid in old_by_jid:
-                        for fld in ("status", "animate", "focus"):
-                            if cr.get(fld):
-                                old_by_jid[jid][fld] = cr[fld]
-                kept_rows, old_rerun = [], []
-                for r in prev["rows"]:
-                    is_rerun = r.get("api1") in ok_slugs or any(
-                        r.get("jid", "").startswith(sl + "-") or ("-" + sl + "-") in r.get("jid", "")
-                        for sl in ok_slugs
-                    )
-                    (old_rerun if is_rerun else kept_rows).append(r)
+                root = safe_xml(files[path])
+            except ParseProblem as e:
+                repo.warnings.append("%s: %s" % (path, e))
+                continue
+            nm = nsmap_of(files[path])
+            parser.collect_globals(root, nm, path)
+            trees.append((root, nm, path))
+    for root, nm, path in trees:
+        parser.parse_flows(root, nm, path)
 
-                def _sig(row_d):
-                    return (
-                        (row_d.get("api1") or "").strip().lower(),
-                        (row_d.get("func") or "").strip().lower(),
-                        (row_d.get("dest") or "NA").strip().lower() or "na",
-                        (row_d.get("source") or "").strip().lower(),
-                    )
+    for path in sorted(files):
+        if path.lower().endswith(".raml") and "/api/" in "/" + path.lower():
+            repo.raml += raml_endpoints(files[path])
 
-                old_by_sig = {}
-                for r in old_rerun:
-                    old_by_sig.setdefault(_sig(r), []).append(r)
-                rerun_apis = {r.get("api1") for r in old_rerun if r.get("api1")}
-                max_num = 0
-                for pr_row in prev["rows"]:
-                    m = re.search(r"-(\d+)$", pr_row.get("jid", ""))
-                    if m:
-                        max_num = max(max_num, int(m.group(1)))
-
-                matched_old_jids = set()
-                for nr in data["rows"]:
-                    cands = old_by_sig.get(_sig(nr), [])
-                    if len(cands) == 1:
-                        old = cands[0]
-                        nr["jid"] = old["jid"]
-                        matched_old_jids.add(old["jid"])
-                        if not nr.get("status") and old.get("status"):
-                            nr["status"] = old["status"]
-                        if nr.get("animate", "FALSE") == "FALSE" and old.get("animate") in ("TRUE", "T", "YES", "Y", "1"):
-                            nr["animate"] = old["animate"]
-                        if nr.get("focus", "FALSE") == "FALSE" and old.get("focus") in ("TRUE", "T", "YES", "Y", "1"):
-                            nr["focus"] = old["focus"]
-                    else:
-                        max_num += 1
-                        nr["jid"] = re.sub(r"-\d+$", "-%02d" % max_num, nr["jid"])
-                        if nr.get("api1") in rerun_apis:
-                            nr["flags"] = (nr.get("flags", "") + "\ncarryover not matched").strip()
-
-                for old in old_rerun:
-                    if old.get("jid") not in matched_old_jids:
-                        s.append(["Removed journey on re-run",
-                                  "%s (%s | %s -> %s)" % (old.get("jid", ""), old.get("func", ""),
-                                                          old.get("source", ""), old.get("dest", ""))])
-                data["rows"] = kept_rows + data["rows"]
-                for k in ("details", "apps", "batch", "unknown", "autosel"):
-                    kept = [row for row in prev[k] if row and row[0] not in touched]
-                    data[k] = kept + data[k]
-                log.info("Merged with %s: kept %d existing journey row(s), total %d.",
-                         prev_files[0].name, len(kept_rows), len(data["rows"]))
-            except Exception as e:
-                log.warning("Could not merge with previous Excel %s: %s", prev_files[0].name, e)
-    stamp = now_stamp()
-    path = out / ("Mule_Journeys-%s.xlsx" % stamp)
-    write_workbook(str(path), data, cfg)
-    if cfg.get("excel.write_clean_excel", False):
-        clean_path = out / ("Mule_Journeys_Clean-%s.xlsx" % stamp)
-        write_clean_workbook(str(clean_path), data["rows"], cfg)
-        log.info("Clean Excel written: %s", clean_path)
-    ok = sum(1 for x in results if x[2] == "OK")
-    log.info("Excel written: %s  (%d journey rows; %d of %d input rows OK)", path, len(data["rows"]), ok, len(results))
-    return 0 if ok == len(results) else (1 if ok else 3)
+    _functions(repo)
+    _classify(repo)
+    return repo
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+def _functions(repo):
+    router = any(f.apikit for f in repo.flows.values())
+    seen_http = set()
+    for f in repo.flows.values():
+        if f.commented:
+            continue
+        m = APIKIT_FLOW.match(f.name)
+        if m and router:
+            method = m.group(1).upper()
+            path = re.sub(r"\(([^)]*)\)", r"{\1}", m.group(2).replace("\\", "/"))
+            hk = (method, norm_path(path))
+            if hk not in seen_http:
+                seen_http.add(hk)
+                repo.functions.append(Function("%s %s" % (method, path), "http", method, path, f.name))
+            continue
+        for s in f.sources:
+            if s["key"] == "http:listener" and not f.apikit:
+                p = s["path"]
+                if repo.listener_base and p.startswith(repo.listener_base):
+                    p = p[len(repo.listener_base):] or "/"
+                method = (s["methods"] or "ANY").split(",")[0].strip().upper() or "ANY"
+                hk = (method, norm_path(p))
+                if hk not in seen_http:
+                    seen_http.add(hk)
+                    repo.functions.append(Function("%s %s" % (method, p), "http", method, p, f.name))
+            elif s["key"] == "scheduler":
+                fn = Function("scheduler:" + f.name, "scheduler", flow=f.name, schedule=s["schedule"],
+                              raw_schedule=s.get("raw_schedule", ""), timezone=s.get("timezone", ""),
+                              schedule_unresolved=bool(s.get("schedule_unresolved", False)))
+                # Check if this scheduler flow triggers a batch:job (directly or via flow-ref)
+                for sub in repo.closure(f.name):
+                    if sub.kind == "batch-job" and not sub.commented:
+                        fn.batch_job = sub.name
+                        plain = s["schedule"]
+                        if plain.startswith("cron: "):
+                            plain = plain[6:]
+                        fn.batch_trigger = "batch: %s, %s" % (sub.name, plain or "time not resolved")
+                        break
+                repo.functions.append(fn)
+            elif s["system"] == "MQ":
+                repo.functions.append(Function("mq:%s:%s" % (f.name, s["queue"]), "mq", flow=f.name, queue=s["queue"]))
+            elif s["key"] != "http:listener":
+                repo.functions.append(Function("trigger:" + f.name, "other", flow=f.name))
+    if not any(fn.kind == "http" for fn in repo.functions) and repo.raml:
+        for method, path in repo.raml:
+            repo.functions.append(Function("%s %s" % (method, path), "http", method, path, flow=""))
+        repo.warnings.append("endpoints taken from the RAML only; flow behind each endpoint is UNRESOLVED")
+
+
+def _classify(repo):
+    refd = {r for f in repo.flows.values() for r in f.flow_refs}
+    roots = {f.name for f in repo.flows.values() if (f.sources or APIKIT_FLOW.match(f.name)) and not f.commented}
+    reach, q = set(), list(roots)
+    while q:
+        n = q.pop()
+        if n in reach or n not in repo.flows:
+            continue
+        reach.add(n)
+        q += repo.flows[n].flow_refs
+    for f in repo.flows.values():
+        if f.commented:
+            f.cls = "COMMENTED_OUT"
+            continue
+        calls = [c for fl in repo.closure(f.name) for c in (repo.calls[i] for i in fl.calls)
+                 if c.status == "ACTIVE"]
+        if f.name not in reach:
+            f.cls = "ACTIVE_UNREACHABLE"
+        elif not calls:
+            f.cls = "ACTIVE_NO_OUTBOUND"
+        elif all(c.notification for c in calls):
+            f.cls = "NOTIFICATION_CALL"
+        else:
+            f.cls = "LIVE_CALLER"
+    callers = {}
+    for x in repo.flows.values():
+        if not x.commented:
+            for ref in x.flow_refs:
+                callers.setdefault(ref, []).append(x)
+
+    def _trace_scheduler(start_flow_name):
+        q = [start_flow_name]
+        seen = set()
+        while q:
+            cur = q.pop(0)
+            if cur in seen:
+                continue
+            seen.add(cur)
+            fl = repo.flows.get(cur)
+            if fl and not fl.commented:
+                for s in fl.sources:
+                    if s.get("key") == "scheduler":
+                        return fl.name, s
+            for parent in callers.get(cur, []):
+                q.append(parent.name)
+        return None, None
+
+    for f in repo.flows.values():
+        if f.kind == "batch-job" and not f.commented:
+            referrers = [x for x in repo.flows.values() if not x.commented and f.name in x.flow_refs]
+            sched_flow, sched_src = _trace_scheduler(f.name)
+            if sched_src:
+                plain = sched_src.get("schedule", "")
+                if plain.startswith("cron: "):
+                    plain = plain[6:]
+                raw_cron = sched_src.get("raw_schedule", "")
+                tz = sched_src.get("timezone", "")
+                unres = bool(sched_src.get("schedule_unresolved", False))
+                trig_note = "batch: %s, %s" % (f.name, plain or "time not resolved")
+                t_not_found = False
+            else:
+                plain = "trigger not found"
+                raw_cron = ""
+                tz = ""
+                unres = True
+                trig_note = "batch: %s, trigger not found" % f.name
+                t_not_found = True
+                repo.warnings.append("batch '%s': trigger not found" % f.name)
+            repo.batch_jobs.append({
+                "job": f.name, "file": f.file, "steps": f.steps,
+                "triggers": [x.name for x in referrers] or ([sched_flow] if sched_flow else []),
+                "plain_schedule": plain, "raw_cron": raw_cron, "timezone": tz,
+                "unresolved": unres, "trigger_not_found": t_not_found,
+                "trigger_note": trig_note,
+                "calls": [repo.calls[i] for i in f.calls],
+                "class": f.cls})
