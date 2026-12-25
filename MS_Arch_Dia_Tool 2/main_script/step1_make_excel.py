@@ -212,50 +212,121 @@ def main():
                 return txt
 
             made = 0
+
+            def _is_fetch_path(p):
+                if not p.leaf:
+                    return False
+                conn = (p.leaf.get("conn") or "").lower()
+                return conn.startswith(("http-get", "sap", "db", "sftp", "ftp", "soap"))
+
+            def _emit_row(fn, source, conn_src, business, client, confidence,
+                          journey_type, trigger, node_groups, dest_leaf):
+                nonlocal made
+                counters["_total"] = counters.get("_total", 0) + 1
+                made += 1
+                dest_sys = dest_leaf["system"] if dest_leaf else ""
+                dest_abbr = _source_abbr(dest_sys) if dest_sys else "na"
+                seen_apis = []
+                for nodes in node_groups:
+                    for n in nodes:
+                        if n.api not in seen_apis:
+                            seen_apis.append(n.api)
+                row = {"jid": "%s-%s-%s-%02d" % (_source_abbr(source), slug, dest_abbr, counters["_total"]),
+                       "func": fn.pattern,
+                       "business": business, "source": source, "conn_src": conn_src,
+                       "client": client, "confidence": confidence, "env": env,
+                       "repos": "; ".join("%s@%s" % (a, b.parsed[a].branch) for a in seen_apis if a in b.parsed),
+                       "journey_type": journey_type, "trigger": trigger,
+                       "status": "", "animate": "FALSE", "focus": "FALSE"}
+                all_overflow = []
+                for nodes in node_groups:
+                    apis = [n.api for n in nodes]
+                    layers, ov = assign_layers(apis)
+                    all_overflow.extend(ov)
+                    for i, n in enumerate(nodes):
+                        L = layers.get(i)
+                        if not L:
+                            continue
+                        row["api%d" % L] = n.api
+                        row["sum%d" % L], row["core%d" % L] = summary_for(n.api)
+                        if i >= 1 and L == 2 and not row.get("conn12"):
+                            row["conn12"] = n.conn_in
+                        elif i >= 1 and L == 1 and not row.get("conn12"):
+                            row["conn12"] = n.conn_in
+                        elif i >= 1 and L == 3:
+                            row["conn23"] = n.conn_in
+                        if n.notifs and not row.get("notif"):
+                            row["notif"], row["notif_from"] = " / ".join(n.notifs), "API %d" % L
+                if dest_leaf:
+                    row["dest"], row["conn_dest"] = dest_leaf["system"], dest_leaf["conn"]
+                return row, all_overflow
+
+            def _append_row(row, status, raw_flags, s, overflow):
+                fl = list(raw_flags)
+                if overflow:
+                    fl.append("chain longer than 3 APIs; not shown: " + ", ".join(dict.fromkeys(overflow)))
+                if s["confidence"] in ("LOW", "NONE"):
+                    fl.append("source '%s' is a guess from code names (%s)" % (s["cand"], s["confidence"]))
+                if note and "Unknown" in s["client"]:
+                    fl.append(note)
+                row["flags"] = "\n".join(dict.fromkeys(fl))
+                row["flags"] = ("[%s] " % status + row["flags"]).strip()
+                data["rows"].append(row)
+
+            is_papi = ("papi" in slug.lower()) or slug.lower().startswith("pa-")
             for fn in pr.functions:
                 paths = b.walk(slug, fn)
                 srcs = resolve_sources(pr, fn, apps, analytics, reg, ign)
+                active_paths = []
                 for p in paths:
                     if p.status == "DISABLED":          # commented-out code is listed on 'Functionality Details' only
                         disabled_skipped += 1
                         continue
+                    active_paths.append(p)
+
+                trig = (fn.batch_trigger or fn.schedule or "batch") if fn.kind == "scheduler" else "inbound"
+                extra_sched_flags = []
+                if fn.kind == "scheduler":
+                    if getattr(fn, "schedule_unresolved", False):
+                        extra_sched_flags.append("schedule time not resolved: %s" % (getattr(fn, "raw_schedule", "") or fn.flow))
+                    if anyp:
+                        sf = anyp.scheduler_check(slug, env, getattr(fn, "raw_schedule", "") or trig)
+                        if sf:
+                            extra_sched_flags.append(sf)
+                fetch_paths = [p for p in active_paths if _is_fetch_path(p)] if (is_papi and fn.kind == "scheduler") else []
+                send_paths = [p for p in active_paths if not _is_fetch_path(p)] if fetch_paths else []
+
+                if fetch_paths:
+                    if send_paths:
+                        for fp in fetch_paths:
+                            for sp in send_paths:
+                                for s in srcs:
+                                    row, ov = _emit_row(
+                                        fn, fp.leaf["system"], fp.leaf["conn"],
+                                        s["business"], s["client"], s["confidence"],
+                                        "pull", trig, [fp.nodes, sp.nodes], sp.leaf,
+                                    )
+                                    st = fp.status if fp.status == sp.status else ("%s/%s" % (fp.status, sp.status))
+                                    _append_row(row, st, fp.flags + sp.flags + extra_sched_flags, s, ov)
+                    else:
+                        for fp in fetch_paths:
+                            for s in srcs:
+                                row, ov = _emit_row(
+                                    fn, fp.leaf["system"], fp.leaf["conn"],
+                                    s["business"], s["client"], s["confidence"],
+                                    "pull", trig, [fp.nodes], None,
+                                )
+                                _append_row(row, fp.status, fp.flags + extra_sched_flags, s, ov)
+                    continue
+
+                for p in active_paths:
                     for s in srcs:
-                        counters["_total"] = counters.get("_total", 0) + 1
-                        made += 1
-                        apis = [n.api for n in p.nodes]
-                        layers, overflow = assign_layers(apis)
-                        dest_sys = p.leaf["system"] if p.leaf else ""
-                        dest_abbr = _source_abbr(dest_sys) if dest_sys else "na"
-                        row = {"jid": "%s-%s-%s-%02d" % (_source_abbr(s["source"]), slug, dest_abbr, counters["_total"]),
-                               "func": fn.pattern,
-                               "business": s["business"], "source": s["source"], "conn_src": fn.conn_label,
-                               "client": s["client"], "confidence": s["confidence"], "env": env,
-                               "repos": "; ".join("%s@%s" % (a, b.parsed[a].branch) for a in apis if a in b.parsed),
-                               "status": "", "animate": "FALSE", "focus": "FALSE"}
-                        for i, n in enumerate(p.nodes):
-                            L = layers.get(i)
-                            if not L:
-                                continue
-                            row["api%d" % L] = n.api
-                            row["sum%d" % L], row["core%d" % L] = summary_for(n.api)
-                            if i >= 1 and L == 2:
-                                row["conn12"] = n.conn_in
-                            elif i >= 1 and L == 3:
-                                row["conn23"] = n.conn_in
-                            if n.notifs and not row.get("notif"):
-                                row["notif"], row["notif_from"] = " / ".join(n.notifs), "API %d" % L
-                        if p.leaf:
-                            row["dest"], row["conn_dest"] = p.leaf["system"], p.leaf["conn"]
-                        fl = list(p.flags)
-                        if overflow:
-                            fl.append("chain longer than 3 APIs; not shown: " + ", ".join(overflow))
-                        if s["confidence"] in ("LOW", "NONE"):
-                            fl.append("source '%s' is a guess from code names (%s)" % (s["cand"], s["confidence"]))
-                        if note and "Unknown" in s["client"]:
-                            fl.append(note)
-                        row["flags"] = "\n".join(dict.fromkeys(fl))
-                        row["flags"] = ("[%s] " % p.status + row["flags"]).strip()
-                        data["rows"].append(row)
+                        row, ov = _emit_row(
+                            fn, s["source"], fn.conn_label,
+                            s["business"], s["client"], s["confidence"],
+                            "push", trig, [p.nodes], p.leaf,
+                        )
+                        _append_row(row, p.status, p.flags + extra_sched_flags, s, ov)
             for app in apps:
                 hit = [s for fn in pr.functions for s in resolve_sources(pr, fn, [app], analytics, reg, ign)
                        if s["ev_contract"]]
@@ -281,9 +352,19 @@ def main():
                 if f.cls in ("ACTIVE_UNREACHABLE", "COMMENTED_OUT"):
                     data["details"].append([api, "(flow)", f.name, f.cls, "", "", f.file])
             for j in pr.batch_jobs:
-                data["batch"].append([api, j["job"], j["file"], "\n".join(j["steps"]), ", ".join(j["triggers"]),
-                                      ", ".join(j["schedules"]), ", ".join(sorted({b.leaf_system(c) for c in j["calls"]})),
-                                      "" if j["schedules"] else "no schedule in code; may be configured in Anypoint"])
+                running = ", ".join(j["triggers"]) or "UNRESOLVED"
+                dests = ", ".join(sorted({b.leaf_system(c) for c in j["calls"]})) or "NA"
+                src_sys = "scheduler" if not j.get("trigger_not_found") else "NA"
+                link = "%s | %s" % (api, running)
+                steps = j["steps"] or [{"kind": "job", "name": "(no steps)"}]
+                for st in steps:
+                    sname = st["name"] if isinstance(st, dict) else str(st)
+                    skind = st["kind"] if isinstance(st, dict) else "step"
+                    data["batch"].append([
+                        api, j["job"], sname, skind, running,
+                        j.get("plain_schedule", ""), j.get("raw_cron", ""),
+                        j.get("timezone", ""), src_sys, dests, link,
+                    ])
             for u in pr.unknown:
                 data["unknown"].append([api, u["prefix"], u["element"], u["file"], u["flow"], u["snippet"],
                                         "Add to property/connectors_verified.txt (or ask for help) and run again"])
@@ -328,28 +409,56 @@ def main():
                         for fld in ("status", "animate", "focus"):
                             if cr.get(fld):
                                 old_by_jid[jid][fld] = cr[fld]
+                kept_rows, old_rerun = [], []
+                for r in prev["rows"]:
+                    is_rerun = r.get("api1") in ok_slugs or any(
+                        r.get("jid", "").startswith(sl + "-") or ("-" + sl + "-") in r.get("jid", "")
+                        for sl in ok_slugs
+                    )
+                    (old_rerun if is_rerun else kept_rows).append(r)
+
+                def _sig(row_d):
+                    return (
+                        (row_d.get("api1") or "").strip().lower(),
+                        (row_d.get("func") or "").strip().lower(),
+                        (row_d.get("dest") or "NA").strip().lower() or "na",
+                        (row_d.get("source") or "").strip().lower(),
+                    )
+
+                old_by_sig = {}
+                for r in old_rerun:
+                    old_by_sig.setdefault(_sig(r), []).append(r)
+                rerun_apis = {r.get("api1") for r in old_rerun if r.get("api1")}
+                max_num = 0
+                for pr_row in prev["rows"]:
+                    m = re.search(r"-(\d+)$", pr_row.get("jid", ""))
+                    if m:
+                        max_num = max(max_num, int(m.group(1)))
+
+                matched_old_jids = set()
                 for nr in data["rows"]:
-                    old = old_by_jid.get(nr.get("jid", ""))
-                    if old:
+                    cands = old_by_sig.get(_sig(nr), [])
+                    if len(cands) == 1:
+                        old = cands[0]
+                        nr["jid"] = old["jid"]
+                        matched_old_jids.add(old["jid"])
                         if not nr.get("status") and old.get("status"):
                             nr["status"] = old["status"]
                         if nr.get("animate", "FALSE") == "FALSE" and old.get("animate") in ("TRUE", "T", "YES", "Y", "1"):
                             nr["animate"] = old["animate"]
                         if nr.get("focus", "FALSE") == "FALSE" and old.get("focus") in ("TRUE", "T", "YES", "Y", "1"):
                             nr["focus"] = old["focus"]
-                kept_rows = [
-                    r for r in prev["rows"]
-                    if r.get("api1") not in ok_slugs
-                    and not any(r.get("jid", "").startswith(sl + "-") or ("-" + sl + "-") in r.get("jid", "") for sl in ok_slugs)
-                ]
-                max_num = 0
-                for kr in kept_rows:
-                    m = re.search(r"-(\d+)$", kr.get("jid", ""))
-                    if m:
-                        max_num = max(max_num, int(m.group(1)))
-                if max_num:
-                    for idx_n, nr in enumerate(data["rows"], start=max_num + 1):
-                        nr["jid"] = re.sub(r"-\d+$", "-%02d" % idx_n, nr["jid"])
+                    else:
+                        max_num += 1
+                        nr["jid"] = re.sub(r"-\d+$", "-%02d" % max_num, nr["jid"])
+                        if nr.get("api1") in rerun_apis:
+                            nr["flags"] = (nr.get("flags", "") + "\ncarryover not matched").strip()
+
+                for old in old_rerun:
+                    if old.get("jid") not in matched_old_jids:
+                        s.append(["Removed journey on re-run",
+                                  "%s (%s | %s -> %s)" % (old.get("jid", ""), old.get("func", ""),
+                                                          old.get("source", ""), old.get("dest", ""))])
                 data["rows"] = kept_rows + data["rows"]
                 for k in ("details", "apps", "batch", "unknown", "autosel"):
                     kept = [row for row in prev[k] if row and row[0] not in touched]
