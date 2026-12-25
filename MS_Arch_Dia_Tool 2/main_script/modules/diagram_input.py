@@ -42,6 +42,8 @@ COLUMNS = [
     ("flags", "Review Flags", False, False, False),
     ("animate", "Animate", False, False, False),
     ("focus", "Focus", False, False, False),
+    ("journey_type", "Journey Type", False, False, False),
+    ("trigger", "Trigger", True, False, False),
 ]
 
 _HEADER_ALIASES = {
@@ -211,6 +213,12 @@ def read_workbook(xlsx_path, cfg, log, env_arg=None, scope_arg=None, include_bla
                 rec[key + "_raw"] = clean_cell(val)
             else:
                 rec[key] = clean_cell(val)
+        if rec.get("journey_type", "NA") == "NA":
+            rec["journey_type"] = "push"
+        else:
+            rec["journey_type"] = rec["journey_type"].lower()
+        if rec.get("trigger", "NA") == "NA":
+            rec["trigger"] = "inbound"
         parsed_rows.append(rec)
 
     # Identify non-empty rows & last occurrence of each JourneyID
