@@ -28,6 +28,7 @@ anypoint:
   # [ADVANCED] NOT VERIFIED - leave empty until confirmed in your Anypoint documentation. {org} {env} {api} {days} are filled in.
   contracts_url_template: /apimanager/api/v1/organizations/{org}/environments/{env}/apis/{api}/contracts
   analytics_url_template:
+  scheduler_url_template:
 
 environments:
   default: prod                               # [OPTIONAL] prod | qa | dev
