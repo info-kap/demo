@@ -180,10 +180,16 @@ pull_cfg = re.sub(r"(?m)^(\s*)append_to_last_excel:\s*\S+", r"\1append_to_last_e
 pull_cfg = re.sub(r"(?m)^confirm_next_api:\s*\S+", "confirm_next_api: false", pull_cfg)
 pull_cfg_path = pull_dir / "cfg.yml"
 pull_cfg_path.write_text(pull_cfg, encoding="utf-8")
+import time as _time  # noqa: E402
+_time.sleep(1.1)
 before_pull = set(glob.glob(str(ROOT / "output" / "excel" / "Mule_Journeys-*.xlsx")))
 rp = subprocess.run([sys.executable, str(ROOT / "main_script" / "step1_make_excel.py"), "--config", str(pull_cfg_path), "--yes",
                      "--input", str(pull_in)], capture_output=True, text=True)
 new_pull = sorted(set(glob.glob(str(ROOT / "output" / "excel" / "Mule_Journeys-*.xlsx"))) - before_pull)
+if not new_pull:
+    m_p = re.search(r"Excel written:\s*(.+?\.xlsx)", rp.stderr + rp.stdout)
+    if m_p:
+        new_pull = [m_p.group(1).strip()]
 assert new_pull, "no pull Excel written:\n" + rp.stdout + rp.stderr
 ws_p = openpyxl.load_workbook(new_pull[-1])["Mule Journey - Main"]
 hdr_p = [c.value for c in ws_p[2]]
@@ -196,7 +202,6 @@ checks.extend([
 ])
 
 # Test b & e: direct PAPI->SAPI pull + --append keeps untouched JourneyIDs
-import time as _time  # noqa: E402
 _time.sleep(1.1)
 pull_in2 = pull_dir / "input2.xlsx"
 wb_in2 = openpyxl.Workbook()
@@ -209,6 +214,10 @@ before_app = set(glob.glob(str(ROOT / "output" / "excel" / "Mule_Journeys-*.xlsx
 ra = subprocess.run([sys.executable, str(ROOT / "main_script" / "step1_make_excel.py"), "--config", str(pull_cfg_path),
                      "--yes", "--append", "--input", str(pull_in2)], capture_output=True, text=True)
 new_app = sorted(set(glob.glob(str(ROOT / "output" / "excel" / "Mule_Journeys-*.xlsx"))) - before_app)
+if not new_app:
+    m_a = re.search(r"Excel written:\s*(.+?\.xlsx)", ra.stderr + ra.stdout)
+    if m_a:
+        new_app = [m_a.group(1).strip()]
 assert new_app, "no append Excel written:\n" + ra.stdout + ra.stderr
 wb_app = openpyxl.load_workbook(new_app[-1])
 ws_a = wb_app["Mule Journey - Main"]
