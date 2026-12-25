@@ -247,9 +247,10 @@ def run_tests():
     r_old = _base_row("J-OLD", "Approved")
     ws_old.append([r_old.get(h, "NA") for h in old_hdrs])
     wb_old.save(wb_old_path)
-    from modules.diagram_input import read_diagram_input  # noqa: E402
-    old_rows, _, _ = read_diagram_input(wb_old_path, "Mule Journey - Main", ["Approved"], False, step2.logging.getLogger("t"))
-    assert len(old_rows) == 1 and old_rows[0]["journey_type"] == "push" and old_rows[0]["trigger"] == "inbound"
+    from modules.config_loader import load_config  # noqa: E402
+    from modules.diagram_input import read_workbook  # noqa: E402
+    old_wb = read_workbook(wb_old_path, load_config(ROOT), step2.logging.getLogger("t"))
+    assert len(old_wb.rows) == 1 and old_wb.rows[0]["journey_type"] == "push" and old_wb.rows[0]["trigger"] == "inbound"
 
     print("ALL 14 ACCEPTANCE TESTS PASSED")
 
