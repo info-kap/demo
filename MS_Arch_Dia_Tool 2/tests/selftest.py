@@ -196,6 +196,8 @@ checks.extend([
 ])
 
 # Test b & e: direct PAPI->SAPI pull + --append keeps untouched JourneyIDs
+import time as _time  # noqa: E402
+_time.sleep(1.1)
 pull_in2 = pull_dir / "input2.xlsx"
 wb_in2 = openpyxl.Workbook()
 ws_in2 = wb_in2.active
