@@ -24,10 +24,12 @@ HEADERS = [
     ("Core Functionality API 3", "T", 46), ("Function Summary API 3", "T", 26),
     ("Environment", "F", 12), ("Source Repos", "F", 36), ("Review Flags", "F", 50),
     ("Animate", "F", 10), ("Focus", "F", 10),
+    ("Journey Type", "F", 14), ("Trigger", "T", 22),
 ]
 KEYS = ["jid", "func", "business", "source", "conn_src", "api1", "conn12", "api2", "conn23", "notif",
         "notif_from", "api3", "conn_dest", "dest", "status", "client", "confidence",
-        "core1", "sum1", "core2", "sum2", "core3", "sum3", "env", "repos", "flags", "animate", "focus"]
+        "core1", "sum1", "core2", "sum2", "core3", "sum3", "env", "repos", "flags", "animate", "focus",
+        "journey_type", "trigger"]
 
 _HDR = PatternFill("solid", fgColor="1F3864")
 _TF = PatternFill("solid", fgColor="D9D9D9")
@@ -81,7 +83,7 @@ def write_workbook(path, data, cfg):
     last = hdr_row + max(len(data["rows"]), 1) + 200
     dv2 = DataValidation(type="list", formula1='"TRUE,FALSE"', allow_blank=True)
     ws.add_data_validation(dv2)
-    for col in (len(HEADERS) - 1, len(HEADERS)):
+    for col in (KEYS.index("animate") + 1, KEYS.index("focus") + 1):
         L = get_column_letter(col)
         dv2.add("%s%d:%s%d" % (L, hdr_row + 1, L, last))
     ws.freeze_panes = ws.cell(hdr_row + 1, 2)
@@ -93,8 +95,9 @@ def write_workbook(path, data, cfg):
            ["Entry API", "Application name", "In contracts", "In analytics", "Matched source in code",
             "Source Sys", "Business/User", "Confidence"], data["apps"])
     _table(wb.create_sheet("Batch Jobs"),
-           ["API", "Batch job", "File", "Steps", "Started by flow", "Schedule (from code)", "Systems called",
-            "Schedule note"], data["batch"], {3: 40, 6: 40})
+           ["API name", "Batch job", "Step / Aggregator", "Kind", "Running flow",
+            "Plain schedule", "Raw cron / freq", "Time zone", "Source", "Destination", "Main row link"],
+           data["batch"], {2: 30, 4: 28, 5: 26, 8: 26, 9: 26, 10: 34})
     _table(wb.create_sheet("Unknown Patterns"),
            ["API", "Prefix", "Element", "File", "Flow", "Snippet", "What to do"], data["unknown"], {5: 60})
     _table(wb.create_sheet("Auto-Selection Log"),
@@ -109,8 +112,8 @@ def write_workbook(path, data, cfg):
 
 def write_clean_workbook(path, rows, cfg):
     """Write a manager-friendly 1-tab workbook (15 core columns + Animate, Focus)."""
-    clean_hdrs = HEADERS[:15] + HEADERS[-2:]
-    clean_keys = KEYS[:15] + KEYS[-2:]
+    clean_hdrs = HEADERS[:15] + HEADERS[-4:]
+    clean_keys = KEYS[:15] + KEYS[-4:]
     wb = Workbook()
     ws = wb.active
     ws.title = MAIN_SHEET
@@ -140,7 +143,7 @@ def write_clean_workbook(path, rows, cfg):
     last = hdr_row + max(len(rows), 1) + 200
     dv2 = DataValidation(type="list", formula1='"TRUE,FALSE"', allow_blank=True)
     ws.add_data_validation(dv2)
-    for col in (len(clean_hdrs) - 1, len(clean_hdrs)):
+    for col in (clean_keys.index("animate") + 1, clean_keys.index("focus") + 1):
         L = get_column_letter(col)
         dv2.add("%s%d:%s%d" % (L, hdr_row + 1, L, last))
     ws.freeze_panes = ws.cell(hdr_row + 1, 2)
