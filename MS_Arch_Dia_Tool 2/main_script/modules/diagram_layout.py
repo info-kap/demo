@@ -186,6 +186,8 @@ def _node_tooltip(nd, model, cfg):
         if model.switches.get("confidence", False) and nd.confidences:
             lines.append("Confidence: " + ", ".join(nd.confidences))
     if nd.lane in API_FILLS:
+        if nd.lane == "api2" and getattr(nd, "triggers", None):
+            lines.append("Trigger: " + ", ".join(nd.triggers))
         if model.switches.get("repos", False) and nd.repos:
             lines.append("Source repos: " + ", ".join(nd.repos))
         if model.switches.get("core" + nd.lane[-1], True) and nd.cores:
@@ -258,6 +260,8 @@ def _edge_style(ed, exit_x, exit_y, entry_x, entry_y, cfg):
         parts += ["labelBorderColor=#7B1FA2", "fontStyle=1", "spacing=3"]
     if ed.kind == "notif":
         parts.append("dashed=1")
+    if getattr(ed, "reverse_arrow", False):
+        parts.extend(["startArrow=classic", "endArrow=none"])
     if ed.animated:
         parts += ["dashed=1", "dashPattern=8 8", "flowAnimation=1"]
     if ed.dimmed:
@@ -515,6 +519,18 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
                     x=lx, y=ly, w=lw, h=lh,
                     parent=nid,
                 ))
+        if nd.lane in API_FILLS and getattr(nd, "triggers", None):
+            is_batch = any(str(t).lower().startswith("batch:") for t in nd.triggers)
+            b_lbl = "BATCH" if is_batch else "CRON"
+            b_fill = "#5C6BC0" if is_batch else "#00897B"
+            badges.append(PageItem(
+                kind="badge",
+                id="bt_%s" % nid,
+                label=b_lbl,
+                tooltip=html.escape("\n".join(nd.triggers)),
+                style="rounded=1;html=1;fillColor=%s;fontColor=#FFFFFF;strokeColor=none;fontStyle=1;fontSize=9;" % b_fill,
+                x=nx + 4, y=ny + 2, w=42, h=14,
+            ))
         if nd.lane in API_FILLS and model.switches.get("flags", False) and nd.flags:
             flag_lines = [ln.strip() for f in nd.flags for ln in f.splitlines() if ln.strip()][:5]
             badges.append(PageItem(
@@ -527,6 +543,15 @@ def layout_architecture(model, cfg, root, stamp, log, page_id="arch", page_name=
             ))
 
     items.extend(badges)
+    if any(getattr(ed, "direction", "push") == "pull" for ed in model.edges.values()):
+        items.append(PageItem(
+            kind="banner",
+            id="legend_pull",
+            label=html.escape("arrow = data direction, (pull) = fetched by the calling API"),
+            tooltip="",
+            style="rounded=1;html=1;fontSize=10;fillColor=#FFFDE7;strokeColor=#FBC02D;align=left;verticalAlign=middle;spacingLeft=8;",
+            x=START_X, y=max_bottom + 24, w=430, h=30,
+        ))
     return PageSpec(id=page_id, name=page_name, items=items)
 
 
